@@ -1,9 +1,16 @@
 import time
 import httpx
-from fastapi import APIRouter, Request, Form, UploadFile, File
+from fastapi import APIRouter, Request, Form, UploadFile, File, Body
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
-from supabase_client import get_anon_client, get_user_client, get_auth_context, SUPABASE_URL, SUPABASE_KEY
+from supabase_client import (
+    get_anon_client,
+    get_user_client,
+    get_auth_context,
+    normalize_login_identifier,
+    SUPABASE_URL,
+    SUPABASE_KEY,
+)
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
@@ -21,117 +28,34 @@ async def login_page(request: Request, msg: str = "", error: str = ""):
     )
 
 
-@router.get("/reset-password", response_class=HTMLResponse)
-async def reset_password_page(request: Request, msg: str = "", error: str = ""):
-    return templates.TemplateResponse(
-        request=request,
-        name="login.html",
-        context={"msg": msg, "error": error},
-    )
-
-
 @router.post("/auth/login")
-async def login_submit(request: Request, email: str = Form(...), password: str = Form(...)):
+async def login_submit(request: Request, username: str = Form(...), password: str = Form(...)):
+    login_email = normalize_login_identifier(username)
+    if not login_email:
+        return RedirectResponse(url="/login?error=Vui+long+nhap+ten+dang+nhap", status_code=302)
     try:
         anon = get_anon_client()
-        res = anon.auth.sign_in_with_password({"email": email.strip(), "password": password})
+        res = anon.auth.sign_in_with_password({"email": login_email, "password": password})
         if not res.session:
-            return RedirectResponse(url="/login?error=Sai+email+hoac+mat+khau", status_code=302)
+            return RedirectResponse(url="/login?error=Sai+ten+dang+nhap+hoac+mat+khau", status_code=302)
 
         response = RedirectResponse(url="/dashboard", status_code=302)
         response.set_cookie("sb_access_token", res.session.access_token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 7)
         response.set_cookie("sb_refresh_token", res.session.refresh_token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30)
         return response
     except Exception as e:
-        return RedirectResponse(url=f"/login?error=Dang+nhap+that+bai:+{str(e)[:80]}", status_code=302)
+        err_txt = str(e)
+        if "banned" in err_txt.lower():
+            return RedirectResponse(url="/login?error=Tai+khoan+cua+ban+da+bi+khoa.+Lien+he+Quan+tri+vien!", status_code=302)
+        return RedirectResponse(url="/login?error=Sai+ten+dang+nhap+hoac+mat+khau", status_code=302)
 
 
 @router.post("/auth/register")
-async def register_submit(
-    request: Request,
-    full_name: str = Form(...),
-    email: str = Form(...),
-    password: str = Form(...),
-):
-    try:
-        anon = get_anon_client()
-        res = anon.auth.sign_up({
-            "email": email.strip(),
-            "password": password,
-            "options": {"data": {"full_name": full_name.strip()}}
-        })
-        if res.session:
-            response = RedirectResponse(url="/dashboard", status_code=302)
-            response.set_cookie("sb_access_token", res.session.access_token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 7)
-            response.set_cookie("sb_refresh_token", res.session.refresh_token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30)
-            return response
-        return RedirectResponse(
-            url="/login?msg=Dang+ky+thanh+cong!+Hay+xac+nhan+email+(hoac+tat+Confirm+Email+tren+Supabase)+roi+dang+nhap.",
-            status_code=302,
-        )
-    except Exception as e:
-        return RedirectResponse(url=f"/login?error=Dang+ky+that+bai:+{str(e)[:80]}", status_code=302)
-
-
-@router.post("/auth/forgot-password")
-async def forgot_password(request: Request, email: str = Form(...)):
-    try:
-        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-        host = request.headers.get("host", request.url.netloc)
-        redirect_url = f"{proto}://{host}/reset-password"
-
-        async with httpx.AsyncClient() as http:
-            r = await http.post(
-                f"{SUPABASE_URL}/auth/v1/recover",
-                params={"redirect_to": redirect_url},
-                headers={"apikey": SUPABASE_KEY, "Content-Type": "application/json"},
-                json={"email": email.strip()},
-                timeout=15.0,
-            )
-
-        if r.status_code == 429:
-            return RedirectResponse(
-                url="/login?error=Gui+qua+nhieu+yeu+cau+(gioi+han+mail+mien+phi+Supabase).+Vui+long+doi+vai+phut!",
-                status_code=302,
-            )
-        if r.status_code >= 400:
-            return RedirectResponse(url=f"/login?error=Khong+gui+duoc+email:+{r.text[:80]}", status_code=302)
-
-        return RedirectResponse(
-            url="/login?msg=Da+gui+link+khoi+phuc+mat+khau!+Hay+kiem+tra+Gmail+(ca+muc+Spam)+va+bam+vao+link+trong+thu.",
-            status_code=302,
-        )
-    except Exception as e:
-        return RedirectResponse(url=f"/login?error={str(e)[:80]}", status_code=302)
-
-
-@router.post("/auth/update-password")
-async def update_password(access_token: str = Form(...), new_password: str = Form(...)):
-    if len(new_password) < 6:
-        return RedirectResponse(url="/login?error=Mat+khau+moi+phai+co+it+nhat+6+ky+tu", status_code=302)
-    try:
-        async with httpx.AsyncClient() as http:
-            r = await http.put(
-                f"{SUPABASE_URL}/auth/v1/user",
-                headers={
-                    "apikey": SUPABASE_KEY,
-                    "Authorization": f"Bearer {access_token.strip()}",
-                    "Content-Type": "application/json",
-                },
-                json={"password": new_password},
-                timeout=15.0,
-            )
-        if r.status_code in (200, 201):
-            return RedirectResponse(
-                url="/login?msg=Doi+mat+khau+thanh+cong!+Ban+co+the+dang+nhap+bang+mat+khau+moi.",
-                status_code=302,
-            )
-        return RedirectResponse(
-            url="/login?error=Link+khoi+phuc+da+het+han+hoac+khong+hop+le.+Hay+gui+lai+yeu+cau!",
-            status_code=302,
-        )
-    except Exception as e:
-        return RedirectResponse(url=f"/login?error={str(e)[:80]}", status_code=302)
+async def register_disabled():
+    return RedirectResponse(
+        url="/login?error=He+thong+da+tat+dang+ky+tu+do.+Vui+long+lien+he+Quan+tri+vien+de+duoc+cap+tai+khoan!",
+        status_code=302,
+    )
 
 
 @router.get("/logout")
@@ -170,3 +94,32 @@ async def update_profile(
 
     res = client.table("profiles").update(update_data).eq("id", user.id).execute()
     return JSONResponse({"ok": True, "profile": res.data[0] if res.data else update_data})
+
+
+@router.post("/api/change-password")
+async def change_own_password(request: Request, payload: dict = Body(...)):
+    user, token = get_auth_context(request)
+    if not user:
+        return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
+
+    new_password = (payload.get("new_password") or "").strip()
+    if len(new_password) < 6:
+        return JSONResponse({"error": "Mật khẩu mới phải có ít nhất 6 ký tự"}, status_code=400)
+
+    try:
+        async with httpx.AsyncClient() as http:
+            r = await http.put(
+                f"{SUPABASE_URL}/auth/v1/user",
+                headers={
+                    "apikey": SUPABASE_KEY,
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                json={"password": new_password},
+                timeout=15.0,
+            )
+        if r.status_code in (200, 201):
+            return JSONResponse({"ok": True})
+        return JSONResponse({"error": f"Không thể đổi mật khẩu: {r.text[:120]}"}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"error": f"Lỗi đổi mật khẩu: {str(e)}"}, status_code=400)

@@ -4,7 +4,15 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Request, Body
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
-from supabase_client import get_user_client, get_auth_context, SUPABASE_URL, SUPABASE_KEY
+from supabase_client import (
+    get_user_client,
+    get_auth_context,
+    is_system_admin,
+    normalize_login_identifier,
+    format_display_username,
+    SUPABASE_URL,
+    SUPABASE_KEY,
+)
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
@@ -33,6 +41,7 @@ async def dashboard(request: Request):
 
     prof_res = client.table("profiles").select("*").eq("id", user.id).single().execute()
     profile = prof_res.data if prof_res.data else {"id": user.id, "full_name": user.email, "email": user.email}
+    profile["display_login"] = format_display_username(profile.get("email") or user.email or "")
 
     proj_res = client.table("projects").select("*").order("created_at", desc=True).execute()
     projects_list = proj_res.data or []
@@ -105,6 +114,7 @@ async def dashboard(request: Request):
         name="dashboard.html",
         context={
             "profile": profile,
+            "is_admin": is_system_admin(user, profile),
             "projects": projects_list,
             "kpi": kpi,
             "status_counts": status_counts,
@@ -216,6 +226,7 @@ async def project_detail(request: Request, project_id: str):
     client = get_user_client(token)
     prof_res = client.table("profiles").select("*").eq("id", user.id).single().execute()
     profile = prof_res.data
+    profile["display_login"] = format_display_username(profile.get("email") or user.email or "")
 
     proj_res = client.table("projects").select("*").eq("id", project_id).single().execute()
     if not proj_res.data:
@@ -231,6 +242,9 @@ async def project_detail(request: Request, project_id: str):
         .execute()
     )
     members = members_res.data or []
+    for m in members:
+        if m.get("profiles") and m["profiles"].get("email"):
+            m["profiles"]["email"] = format_display_username(m["profiles"]["email"])
 
     my_role = "member"
     if project.get("owner_id") == user.id:
@@ -245,7 +259,7 @@ async def project_detail(request: Request, project_id: str):
         client.table("tasks")
         .select("*, assignee:profiles!tasks_assignee_id_fkey(id, full_name, avatar_url, email), subtasks(id, title, is_completed)")
         .eq("project_id", project_id)
-        .order("position", desc=False)
+        .order("due_date", desc=False)
         .order("created_at", desc=True)
         .execute()
     )
@@ -256,12 +270,24 @@ async def project_detail(request: Request, project_id: str):
         t["is_overdue"] = is_overdue
         t["is_due_soon"] = is_due_soon
         t["days_left"] = days_left
+        if t.get("assignee") and t["assignee"].get("email"):
+            t["assignee"]["email"] = format_display_username(t["assignee"]["email"])
+
+    prio_rank = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
+    tasks_list.sort(
+        key=lambda t: (
+            1 if t.get("status") == "done" else 0,
+            t.get("due_date") or "9999-12-31",
+            prio_rank.get(t.get("priority", "medium"), 2),
+        )
+    )
 
     return templates.TemplateResponse(
         request=request,
         name="project.html",
         context={
             "profile": profile,
+            "is_admin": is_system_admin(user, profile),
             "project": project,
             "all_projects": all_projs_res.data or [],
             "members": members,
@@ -281,23 +307,24 @@ async def invite_member(request: Request, project_id: str, payload: dict = Body(
     if not user:
         return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
 
-    raw_emails = (payload.get("email") or "").strip()
+    raw_items = (payload.get("email") or "").strip()
     role = payload.get("role", "member")
     if role not in ("admin", "member", "viewer"):
         role = "member"
 
-    emails = [e.strip().lower() for e in re.split(r"[\s,;]+", raw_emails) if e.strip()]
-    if not emails:
-        return JSONResponse({"error": "Vui lòng nhập ít nhất 1 email"}, status_code=400)
+    items = [e.strip() for e in re.split(r"[\s,;]+", raw_items) if e.strip()]
+    if not items:
+        return JSONResponse({"error": "Vui lòng nhập ít nhất 1 tên đăng nhập hoặc email"}, status_code=400)
 
     client = get_user_client(token)
     added = 0
     not_found = []
 
-    for em in emails:
+    for raw in items:
+        em = normalize_login_identifier(raw)
         found = client.table("profiles").select("id, full_name, email").ilike("email", em).execute()
         if not found.data:
-            not_found.append(em)
+            not_found.append(raw)
             continue
         target_user = found.data[0]
         try:

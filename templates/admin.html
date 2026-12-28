@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}Quản trị hệ thống - Quản Lý Công Việc{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-900">⚙ Quản trị Tài khoản & Phân quyền</h1>
+            <p class="text-sm text-slate-500">Tạo hàng loạt tài khoản (không cần Email), phong Admin, khóa hoặc cấp lại mật khẩu</p>
+        </div>
+        <a href="/dashboard" class="px-4 py-2 bg-white border border-slate-300 rounded-xl text-sm font-semibold hover:bg-slate-50 self-start">
+            ← Quay lại Tổng quan
+        </a>
+    </div>
+
+    <!-- KHU VỰC 1: TẠO HÀNG LOẠT TÀI KHOẢN TỪ EXCEL / DANH SÁCH -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <h2 class="font-bold text-lg text-slate-900">1. Cấp tài khoản hàng loạt (Copy từ Excel dán vào)</h2>
+        <p class="text-xs text-slate-500">
+            Mỗi dòng 1 người theo mẫu: <code class="bg-slate-100 px-1.5 py-0.5 rounded font-bold">ten_dang_nhap | Họ và tên | Mật khẩu</code> (có thể copy thẳng 2 hoặc 3 cột từ Excel dán vào đây; nếu bỏ trống cột mật khẩu sẽ tự dùng mật khẩu mặc định).
+        </p>
+
+        <form id="bulk-user-form" class="space-y-4">
+            <textarea id="bulk-lines" rows="5" required placeholder="diep.nh | Nguyễn Huyền Diệp | 123456&#10;lan.tt | Trần Thị Lan&#10;hs12a1_01 | Lê Văn An" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-teal-500"></textarea>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu mặc định (≥ 6 ký tự)</label>
+                    <input type="text" id="bulk-default-pwd" value="123456" minlength="6" required class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Đưa thẳng vào Nhóm / Lớp (tùy chọn)</label>
+                    <select id="bulk-project-id" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                        <option value="">-- Chưa đưa vào nhóm nào --</option>
+                        {% for p in projects %}
+                        <option value="{{ p.id }}">{{ p.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Vai trò trong nhóm đó</label>
+                    <select id="bulk-project-role" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                        <option value="member">Thành viên (GV / Học sinh)</option>
+                        <option value="admin">Quản lý (BGH / Tổ trưởng / GVCN)</option>
+                        <option value="viewer">Chỉ xem</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+                <button type="submit" id="btn-bulk-submit" class="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-xl shadow-sm transition">
+                    + Tạo hàng loạt tài khoản
+                </button>
+                <span id="bulk-status" class="text-sm font-medium text-slate-600"></span>
+            </div>
+        </form>
+    </div>
+
+    <!-- KHU VỰC 2: DANH SÁCH TOÀN BỘ TÀI KHOẢN -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 class="font-bold text-lg text-slate-900">2. Danh sách tài khoản ({{ users | length }})</h2>
+            <input type="text" id="admin-search" oninput="filterUsers()" placeholder="Tìm tên đăng nhập hoặc họ tên..." class="px-3.5 py-2 border border-slate-300 rounded-xl text-sm w-full sm:w-72 outline-none focus:ring-2 focus:ring-teal-500">
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                    <tr>
+                        <th class="px-3 py-3">Tên đăng nhập</th>
+                        <th class="px-3 py-3">Họ và tên</th>
+                        <th class="px-3 py-3">Quyền hệ thống</th>
+                        <th class="px-3 py-3">Trạng thái</th>
+                        <th class="px-3 py-3 text-right">Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for u in users %}
+                    <tr class="user-row hover:bg-slate-50" data-search="{{ (u.username_display ~ ' ' ~ (u.full_name or '')) | lower }}">
+                        <td class="px-3 py-3 font-bold text-slate-900">{{ u.username_display }}</td>
+                        <td class="px-3 py-3 text-slate-700">{{ u.full_name or '-' }}</td>
+                        <td class="px-3 py-3">
+                            {% if u.is_root_admin %}
+                            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">👑 Admin gốc</span>
+                            {% elif u.role == 'admin' %}
+                            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-100 text-purple-800">🛡 Admin</span>
+                            {% else %}
+                            <span class="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">Người dùng</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-3 py-3">
+                            {% if u.is_banned %}
+                            <span class="text-xs font-bold text-rose-600">🔒 Đã khóa</span>
+                            {% else %}
+                            <span class="text-xs font-semibold text-emerald-700">● Hoạt động</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-3 py-3 text-right space-x-1 whitespace-nowrap">
+                            <button onclick="resetUserPwd('{{ u.id }}', '{{ u.username_display }}')" class="px-2.5 py-1 text-xs font-semibold bg-sky-50 text-sky-700 hover:bg-sky-100 rounded-lg">
+                                🔑 Cấp lại MK
+                            </button>
+
+                            {% if not u.is_root_admin and u.id != current_user_id %}
+                                {% if u.role == 'admin' %}
+                                <button onclick="toggleRole('{{ u.id }}', 'user')" class="px-2.5 py-1 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg">
+                                    Gỡ Admin
+                                </button>
+                                {% else %}
+                                <button onclick="toggleRole('{{ u.id }}', 'admin')" class="px-2.5 py-1 text-xs font-semibold bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-lg">
+                                    Phong Admin
+                                </button>
+                                {% endif %}
+
+                                {% if u.is_banned %}
+                                <button onclick="toggleBan('{{ u.id }}', false)" class="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg">
+                                    Mở khóa
+                                </button>
+                                {% else %}
+                                <button onclick="toggleBan('{{ u.id }}', true)" class="px-2.5 py-1 text-xs font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 rounded-lg">
+                                    Khóa
+                                </button>
+                                {% endif %}
+
+                                <button onclick="deleteUser('{{ u.id }}', '{{ u.username_display }}')" class="px-2.5 py-1 text-xs font-semibold bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-lg">
+                                    Xóa
+                                </button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function filterUsers() {
+    const q = (document.getElementById("admin-search").value || "").toLowerCase().trim();
+    document.querySelectorAll(".user-row").forEach((tr) => {
+        const text = tr.dataset.search || "";
+        tr.classList.toggle("hidden", q && !text.includes(q));
+    });
+}
+
+document.getElementById("bulk-user-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("btn-bulk-submit");
+    const statusEl = document.getElementById("bulk-status");
+    btn.disabled = true;
+    statusEl.textContent = "Đang tạo tài khoản...";
+
+    const res = await fetch("/api/admin/users/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            lines: document.getElementById("bulk-lines").value,
+            default_password: document.getElementById("bulk-default-pwd").value,
+            project_id: document.getElementById("bulk-project-id").value,
+            project_role: document.getElementById("bulk-project-role").value
+        })
+    });
+    const data = await res.json();
+    btn.disabled = false;
+
+    if (res.ok) {
+        let msg = `Đã tạo thành công ${data.created} tài khoản!`;
+        if (data.errors && data.errors.length) {
+            msg += `\n\nBỏ qua (${data.errors.length}):\n` + data.errors.join("\n");
+        }
+        alert(msg);
+        location.reload();
+    } else {
+        statusEl.textContent = "";
+        alert(data.error || "Có lỗi khi tạo tài khoản!");
+    }
+});
+
+async function resetUserPwd(uid, username) {
+    const pwd = prompt(`Nhập mật khẩu mới cho tài khoản "${username}" (tối thiểu 6 ký tự):`);
+    if (!pwd) return;
+    const res = await fetch(`/api/admin/users/${uid}/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pwd })
+    });
+    const data = await res.json();
+    if (res.ok) alert(`Đã đổi mật khẩu mới cho "${username}" thành công!`);
+    else alert(data.error || "Lỗi đổi mật khẩu");
+}
+
+async function toggleRole(uid, role) {
+    const label = role === "admin" ? "Phong làm Admin hệ thống" : "Hạ xuống Người dùng thường";
+    if (!confirm(`Bạn chắc chắn muốn ${label} cho tài khoản này?`)) return;
+    const res = await fetch(`/api/admin/users/${uid}/role`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role })
+    });
+    if (res.ok) location.reload();
+    else {
+        const d = await res.json().catch(() => ({}));
+        alert(d.error || "Không thể đổi quyền");
+    }
+}
+
+async function toggleBan(uid, ban) {
+    if (!confirm(ban ? "Khóa tài khoản này? Họ sẽ không đăng nhập được nữa." : "Mở khóa lại cho tài khoản này?")) return;
+    const res = await fetch(`/api/admin/users/${uid}/ban`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ban })
+    });
+    if (res.ok) location.reload();
+    else {
+        const d = await res.json().catch(() => ({}));
+        alert(d.error || "Lỗi thao tác");
+    }
+}
+
+async function deleteUser(uid, username) {
+    if (!confirm(`XÓA VĨNH VIỄN tài khoản "${username}"? Không thể khôi phục sau khi xóa!`)) return;
+    const res = await fetch(`/api/admin/users/${uid}`, { method: "DELETE" });
+    if (res.ok) location.reload();
+    else {
+        const d = await res.json().catch(() => ({}));
+        alert(d.error || "Không thể xóa tài khoản");
+    }
+}
+</script>
+{% endblock %}

@@ -2,17 +2,15 @@ from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from supabase_client import get_anon_client, get_auth_context
-from routers import auth, projects, tasks
+from routers import auth, projects, tasks, admin
 
 app = FastAPI(title="Quản Lý Công Việc")
 
-# Gắn thư mục static (JS, PWA, icon)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
 @app.middleware("http")
 async def refresh_supabase_session(request: Request, call_next):
-    """Tự động làm mới token đăng nhập nếu access_token hết hạn (1 giờ)."""
     access_token = request.cookies.get("sb_access_token")
     refresh_token = request.cookies.get("sb_refresh_token")
     new_session = None
@@ -47,7 +45,6 @@ async def refresh_supabase_session(request: Request, call_next):
 
 @app.get("/sw.js")
 async def service_worker():
-    """Phục vụ Service Worker ở thư mục gốc để PWA hoạt động toàn trang."""
     return FileResponse("static/sw.js", media_type="application/javascript")
 
 
@@ -62,3 +59,4 @@ async def home(request: Request):
 app.include_router(auth.router)
 app.include_router(projects.router)
 app.include_router(tasks.router)
+app.include_router(admin.router)

@@ -323,3 +323,12 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.activity_logs;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+DROP POLICY IF EXISTS "Thanh vien duoc xem du an" ON public.projects;
+CREATE POLICY "Thanh vien duoc xem du an" ON public.projects
+    FOR SELECT TO authenticated
+    USING (owner_id = auth.uid() OR public.is_project_member(id));
+
+DROP POLICY IF EXISTS "Nguoi dung duoc tao du an" ON public.projects;
+CREATE POLICY "Nguoi dung duoc tao du an" ON public.projects
+    FOR INSERT TO authenticated
+    WITH CHECK (auth.uid() = owner_id);
