@@ -26,6 +26,35 @@ function linkifyText(str) {
 }
 
 // ==========================================
+// 0. ĐỔI TÊN & MÔ TẢ NHÓM
+// ==========================================
+function openEditProjectModal() {
+    const m = document.getElementById("edit-project-modal");
+    if (m) { m.classList.remove("hidden"); m.classList.add("flex"); }
+}
+function closeEditProjectModal() {
+    const m = document.getElementById("edit-project-modal");
+    if (m) { m.classList.add("hidden"); m.classList.remove("flex"); }
+}
+const editProjForm = document.getElementById("edit-project-form");
+if (editProjForm) {
+    editProjForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const res = await fetch(`/api/projects/${projectId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                name: document.getElementById("edit-proj-name").value,
+                description: document.getElementById("edit-proj-desc").value
+            })
+        });
+        const data = await res.json();
+        if (res.ok) location.reload();
+        else alert(data.error || "Không thể đổi tên nhóm!");
+    });
+}
+
+// ==========================================
 // 1. CHUYỂN CHẾ ĐỘ XEM & BỘ LỌC NHANH
 // ==========================================
 function switchView(view) {

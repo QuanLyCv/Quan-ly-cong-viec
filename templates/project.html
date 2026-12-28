@@ -17,11 +17,16 @@
 
 {% block content %}
 <div class="max-w-7xl mx-auto px-4 py-5 space-y-4">
-    <!-- Thanh tiêu đề Dự án & Mã tham gia / Phân quyền -->
+    <!-- Thanh tiêu đề Dự án & Nút Đổi tên / Mã tham gia -->
     <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
             <div class="flex flex-wrap items-center gap-2">
                 <h1 class="text-xl font-bold text-slate-900">{{ project.name }}</h1>
+                {% if my_role in ['owner', 'admin'] %}
+                <button onclick="openEditProjectModal()" title="Đổi tên & mô tả nhóm" class="text-slate-400 hover:text-teal-700 text-sm px-1.5 py-0.5 rounded hover:bg-slate-100">
+                    ✏️
+                </button>
+                {% endif %}
                 <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full
                     {% if my_role in ['owner', 'admin'] %}bg-purple-100 text-purple-800
                     {% elif my_role == 'viewer' %}bg-slate-200 text-slate-700
@@ -206,7 +211,31 @@
     </div>
 </div>
 
-<!-- MODAL GIAO CÔNG VIỆC MỚI (Có ô dán link Trang tính / Drive + Tích chọn nhiều người) -->
+<!-- MODAL ĐỔI TÊN & MÔ TẢ NHÓM -->
+<div id="edit-project-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-md p-6 shadow-xl">
+        <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-bold">Đổi tên & Mô tả nhóm</h3>
+            <button onclick="closeEditProjectModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+        </div>
+        <form id="edit-project-form" class="space-y-4">
+            <div>
+                <label class="block text-sm font-medium text-slate-700 mb-1">Tên nhóm mới *</label>
+                <input type="text" id="edit-proj-name" value="{{ project.name }}" required class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500">
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-slate-700 mb-1">Mô tả</label>
+                <textarea id="edit-proj-desc" rows="3" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500">{{ project.description or '' }}</textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button type="button" onclick="closeEditProjectModal()" class="px-4 py-2 text-sm rounded-xl border border-slate-300">Hủy</button>
+                <button type="submit" class="px-4 py-2 text-sm rounded-xl bg-teal-700 text-white font-semibold hover:bg-teal-800">Lưu thay đổi</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- MODAL GIAO CÔNG VIỆC MỚI -->
 <div id="create-task-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl w-full max-w-lg p-6 shadow-xl max-h-[92vh] overflow-y-auto">
         <div class="flex items-center justify-between mb-4">
@@ -243,7 +272,6 @@
                 </div>
             </div>
 
-            <!-- Danh sách tích chọn nhiều người -->
             <div class="border border-slate-200 rounded-xl p-3 bg-slate-50">
                 <div class="flex items-center justify-between gap-2 mb-2">
                     <label class="text-sm font-bold text-slate-800">Giao cho (<span id="selected-assignee-count">0</span> người)</label>
@@ -330,7 +358,7 @@
             <textarea id="detail-desc" rows="3" onblur="saveTaskField('description', this.value)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:bg-white outline-none"></textarea>
         </div>
 
-        <!-- Đính kèm Tệp & Link (Trang tính, Drive...) -->
+        <!-- Đính kèm Tệp & Link -->
         <div class="border-t border-slate-100 pt-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <h4 class="font-bold text-sm text-slate-800">Liên kết (Trang tính/Drive) & Tệp đính kèm</h4>
@@ -464,5 +492,5 @@ window.PROJECT_CONFIG = {
     accessToken: {{ access_token | tojson }}
 };
 </script>
-<script src="/static/app.js?v=2"></script>
+<script src="/static/app.js?v=3"></script>
 {% endblock %}

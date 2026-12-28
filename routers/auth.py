@@ -1,8 +1,9 @@
 import time
+import httpx
 from fastapi import APIRouter, Request, Form, UploadFile, File
-from fastapi.responses import RedirectResponse, JSONResponse, HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
-from supabase_client import get_anon_client, get_user_client, get_auth_context
+from supabase_client import get_anon_client, get_user_client, get_auth_context, SUPABASE_URL, SUPABASE_KEY
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
@@ -13,6 +14,15 @@ async def login_page(request: Request, msg: str = "", error: str = ""):
     user, _ = get_auth_context(request)
     if user:
         return RedirectResponse(url="/dashboard", status_code=302)
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"msg": msg, "error": error},
+    )
+
+
+@router.get("/reset-password", response_class=HTMLResponse)
+async def reset_password_page(request: Request, msg: str = "", error: str = ""):
     return templates.TemplateResponse(
         request=request,
         name="login.html",
@@ -64,11 +74,62 @@ async def register_submit(
 
 
 @router.post("/auth/forgot-password")
-async def forgot_password(email: str = Form(...)):
+async def forgot_password(request: Request, email: str = Form(...)):
     try:
-        anon = get_anon_client()
-        anon.auth.reset_password_for_email(email.strip())
-        return RedirectResponse(url="/login?msg=Da+gui+email+khoi+phuc+mat+khau+(neu+email+ton+tai).", status_code=302)
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        host = request.headers.get("host", request.url.netloc)
+        redirect_url = f"{proto}://{host}/reset-password"
+
+        async with httpx.AsyncClient() as http:
+            r = await http.post(
+                f"{SUPABASE_URL}/auth/v1/recover",
+                params={"redirect_to": redirect_url},
+                headers={"apikey": SUPABASE_KEY, "Content-Type": "application/json"},
+                json={"email": email.strip()},
+                timeout=15.0,
+            )
+
+        if r.status_code == 429:
+            return RedirectResponse(
+                url="/login?error=Gui+qua+nhieu+yeu+cau+(gioi+han+mail+mien+phi+Supabase).+Vui+long+doi+vai+phut!",
+                status_code=302,
+            )
+        if r.status_code >= 400:
+            return RedirectResponse(url=f"/login?error=Khong+gui+duoc+email:+{r.text[:80]}", status_code=302)
+
+        return RedirectResponse(
+            url="/login?msg=Da+gui+link+khoi+phuc+mat+khau!+Hay+kiem+tra+Gmail+(ca+muc+Spam)+va+bam+vao+link+trong+thu.",
+            status_code=302,
+        )
+    except Exception as e:
+        return RedirectResponse(url=f"/login?error={str(e)[:80]}", status_code=302)
+
+
+@router.post("/auth/update-password")
+async def update_password(access_token: str = Form(...), new_password: str = Form(...)):
+    if len(new_password) < 6:
+        return RedirectResponse(url="/login?error=Mat+khau+moi+phai+co+it+nhat+6+ky+tu", status_code=302)
+    try:
+        async with httpx.AsyncClient() as http:
+            r = await http.put(
+                f"{SUPABASE_URL}/auth/v1/user",
+                headers={
+                    "apikey": SUPABASE_KEY,
+                    "Authorization": f"Bearer {access_token.strip()}",
+                    "Content-Type": "application/json",
+                },
+                json={"password": new_password},
+                timeout=15.0,
+            )
+        if r.status_code in (200, 201):
+            return RedirectResponse(
+                url="/login?msg=Doi+mat+khau+thanh+cong!+Ban+co+the+dang+nhap+bang+mat+khau+moi.",
+                status_code=302,
+            )
+        return RedirectResponse(
+            url="/login?error=Link+khoi+phuc+da+het+han+hoac+khong+hop+le.+Hay+gui+lai+yeu+cau!",
+            status_code=302,
+        )
     except Exception as e:
         return RedirectResponse(url=f"/login?error={str(e)[:80]}", status_code=302)
 

@@ -73,7 +73,6 @@ async def dashboard(request: Request):
         if st != "done":
             is_mine = (t.get("assignee_id") == user.id) or (t.get("assignee_id") is None)
             if is_mine or is_overdue or is_due_soon or t.get("priority") == "urgent":
-                # Điểm ưu tiên sắp xếp: Quá hạn (0) -> Cấp tốc (1) -> Cận hạn (2) -> Bình thường (3)
                 rank = 3
                 if is_overdue:
                     rank = 0
@@ -126,12 +125,36 @@ async def create_project(request: Request, payload: dict = Body(...)):
         return JSONResponse({"error": "Tên nhóm / dự án không được để trống"}, status_code=400)
 
     client = get_user_client(token)
-    res = client.table("projects").insert({
-        "name": name,
-        "description": description,
-        "owner_id": user.id,
-    }).execute()
-    return JSONResponse({"ok": True, "project": res.data[0]})
+    try:
+        res = client.table("projects").insert({
+            "name": name,
+            "description": description,
+            "owner_id": user.id,
+        }).execute()
+        return JSONResponse({"ok": True, "project": res.data[0]})
+    except Exception as e:
+        return JSONResponse({"error": f"Không thể tạo nhóm: {str(e)}"}, status_code=400)
+
+
+@router.patch("/api/projects/{project_id}")
+async def update_project(request: Request, project_id: str, payload: dict = Body(...)):
+    user, token = get_auth_context(request)
+    if not user:
+        return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
+
+    name = (payload.get("name") or "").strip()
+    description = (payload.get("description") or "").strip()
+    if not name:
+        return JSONResponse({"error": "Tên nhóm không được để trống"}, status_code=400)
+
+    client = get_user_client(token)
+    try:
+        res = client.table("projects").update({"name": name, "description": description}).eq("id", project_id).execute()
+        if not res.data:
+            return JSONResponse({"error": "Chỉ Quản lý mới có quyền đổi tên nhóm!"}, status_code=403)
+        return JSONResponse({"ok": True, "project": res.data[0]})
+    except Exception as e:
+        return JSONResponse({"error": f"Không thể cập nhật nhóm: {str(e)}"}, status_code=403)
 
 
 @router.post("/api/projects/join")
