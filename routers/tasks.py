@@ -20,6 +20,15 @@ def _log_activity(client, project_id: str, task_id: str | None, user_id: str, ac
         pass
 
 
+def _normalize_url(raw_url: str) -> str:
+    u = (raw_url or "").strip()
+    if not u:
+        return ""
+    if not u.startswith(("http://", "https://")):
+        u = "https://" + u
+    return u
+
+
 @router.post("/api/projects/{project_id}/tasks")
 async def create_task(request: Request, project_id: str, payload: dict = Body(...)):
     user, token = get_auth_context(request)
@@ -34,8 +43,9 @@ async def create_task(request: Request, project_id: str, payload: dict = Body(..
     description = (payload.get("description") or "").strip()
     status = payload.get("status", "todo")
     priority = payload.get("priority", "medium")
+    ref_url = _normalize_url(payload.get("reference_url") or "")
+    ref_name = (payload.get("reference_name") or "").strip() or "Liên kết / Trang tính đính kèm"
 
-    # Hỗ trợ tích chọn nhiều người (assignee_ids) để tạo thẻ riêng cho từng người
     assignee_ids = payload.get("assignee_ids")
     if not isinstance(assignee_ids, list):
         single = payload.get("assignee_id") or None
@@ -62,6 +72,20 @@ async def create_task(request: Request, project_id: str, payload: dict = Body(..
     try:
         res = client.table("tasks").insert(rows).execute()
         created = res.data or []
+        if ref_url and created:
+            link_rows = [
+                {
+                    "task_id": t["id"],
+                    "uploader_id": user.id,
+                    "file_name": ref_name,
+                    "file_path": "__EXTERNAL_LINK__",
+                    "file_url": ref_url,
+                    "file_size": 0,
+                }
+                for t in created
+            ]
+            client.table("attachments").insert(link_rows).execute()
+
         for t in created:
             _log_activity(client, project_id, t["id"], user.id, f"Đã giao công việc '{title}'")
         return JSONResponse({"ok": True, "count": len(created), "tasks": created})
@@ -249,6 +273,37 @@ async def add_comment(request: Request, task_id: str, payload: dict = Body(...))
         return JSONResponse({"error": "Bạn chỉ có quyền xem, không thể bình luận"}, status_code=403)
 
 
+@router.post("/api/tasks/{task_id}/links")
+async def add_external_link(request: Request, task_id: str, payload: dict = Body(...)):
+    user, token = get_auth_context(request)
+    if not user:
+        return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
+
+    url = _normalize_url(payload.get("url") or "")
+    if not url:
+        return JSONResponse({"error": "Vui lòng dán đường link hợp lệ"}, status_code=400)
+
+    title = (payload.get("title") or "").strip() or url
+    client = get_user_client(token)
+    task_info = client.table("tasks").select("project_id").eq("id", task_id).single().execute()
+    if not task_info.data:
+        return JSONResponse({"error": "Không tìm thấy công việc"}, status_code=404)
+
+    try:
+        res = client.table("attachments").insert({
+            "task_id": task_id,
+            "uploader_id": user.id,
+            "file_name": title,
+            "file_path": "__EXTERNAL_LINK__",
+            "file_url": url,
+            "file_size": 0,
+        }).execute()
+        _log_activity(client, task_info.data["project_id"], task_id, user.id, f"Đã gắn liên kết '{title}'")
+        return JSONResponse({"ok": True, "attachment": res.data[0]})
+    except Exception as e:
+        return JSONResponse({"error": f"Không có quyền gắn liên kết: {str(e)}"}, status_code=403)
+
+
 @router.post("/api/tasks/{task_id}/attachments")
 async def upload_attachment(request: Request, task_id: str, file: UploadFile = File(...)):
     user, token = get_auth_context(request)
@@ -297,9 +352,10 @@ async def delete_attachment(request: Request, attachment_id: str):
     client = get_user_client(token)
     found = client.table("attachments").select("file_path").eq("id", attachment_id).single().execute()
     if found.data:
-        try:
-            client.storage.from_("attachments").remove([found.data["file_path"]])
-        except Exception:
-            pass
+        if found.data.get("file_path") and found.data["file_path"] != "__EXTERNAL_LINK__":
+            try:
+                client.storage.from_("attachments").remove([found.data["file_path"]])
+            except Exception:
+                pass
         client.table("attachments").delete().eq("id", attachment_id).execute()
     return JSONResponse({"ok": True})

@@ -18,6 +18,13 @@ function escapeHtml(str) {
         .replace(/"/g, "&quot;");
 }
 
+function linkifyText(str) {
+    const safe = escapeHtml(str);
+    return safe.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
+        return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-sky-700 underline break-all hover:text-sky-900">${url}</a>`;
+    });
+}
+
 // ==========================================
 // 1. CHUYỂN CHẾ ĐỘ XEM & BỘ LỌC NHANH
 // ==========================================
@@ -181,7 +188,7 @@ function renderCalendar() {
 }
 
 // ==========================================
-// 4. TẠO TASK (TÍCH CHỌN NHIỀU NGƯỜI)
+// 4. TẠO TASK (TÍCH CHỌN NHIỀU NGƯỜI + LINK TRANG TÍNH)
 // ==========================================
 function openCreateTaskModal() {
     updateSelectedAssigneeCount();
@@ -222,6 +229,8 @@ if (createForm) {
         const payload = {
             title: document.getElementById("new-task-title").value,
             description: document.getElementById("new-task-desc").value,
+            reference_url: document.getElementById("new-task-link").value,
+            reference_name: document.getElementById("new-task-link-name").value,
             status: "todo",
             priority: document.getElementById("new-task-priority").value,
             due_date: document.getElementById("new-task-due").value || null,
@@ -246,6 +255,7 @@ async function openTaskDetail(taskId) {
     currentTaskId = taskId;
     const modal = document.getElementById("task-detail-modal");
     modal.classList.remove("hidden"); modal.classList.add("flex");
+    document.getElementById("add-link-box").classList.add("hidden");
 
     const res = await fetch(`/api/tasks/${taskId}`);
     if (!res.ok) return;
@@ -259,7 +269,6 @@ async function openTaskDetail(taskId) {
     document.getElementById("detail-due").value = t.due_date ? t.due_date.slice(0, 10) : "";
     document.getElementById("detail-assignee").value = t.assignee_id || "";
 
-    // Áp dụng khóa giao diện theo vai trò
     const isAdmin = myRole === "owner" || myRole === "admin";
     const isViewer = myRole === "viewer";
     const isAssignedByManager = !isAdmin && t.created_by !== currentUserId;
@@ -274,6 +283,7 @@ async function openTaskDetail(taskId) {
     document.getElementById("btn-delete-task").classList.toggle("hidden", isViewer || isAssignedByManager);
     document.getElementById("subtask-add-box").classList.toggle("hidden", isViewer);
     document.getElementById("attachment-upload-btn").classList.toggle("hidden", isViewer);
+    document.getElementById("link-add-btn").classList.toggle("hidden", isViewer);
     document.getElementById("comment-add-box").classList.toggle("hidden", isViewer);
 
     renderSubtasks(data.subtasks, isViewer);
@@ -366,21 +376,52 @@ async function deleteSubtask(id) {
     openTaskDetail(currentTaskId);
 }
 
-// --- Attachments ---
+// --- Attachments & External Links ---
+function toggleAddLinkBox() {
+    document.getElementById("add-link-box").classList.toggle("hidden");
+}
+
+async function addExternalLink() {
+    if (!currentTaskId) return;
+    const url = document.getElementById("new-link-url").value.trim();
+    const title = document.getElementById("new-link-name").value.trim();
+    if (!url) {
+        alert("Vui lòng dán đường link vào!");
+        return;
+    }
+    const res = await fetch(`/api/tasks/${currentTaskId}/links`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, title })
+    });
+    if (res.ok) {
+        document.getElementById("new-link-url").value = "";
+        document.getElementById("new-link-name").value = "";
+        openTaskDetail(currentTaskId);
+    } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || "Không thể gắn link!");
+    }
+}
+
 function renderAttachments(items, isViewer) {
     const box = document.getElementById("attachments-list");
     if (!items.length) {
-        box.innerHTML = `<p class="text-xs text-slate-400">Chưa có tệp đính kèm</p>`;
+        box.innerHTML = `<p class="text-xs text-slate-400">Chưa có liên kết hay tệp đính kèm nào</p>`;
         return;
     }
-    box.innerHTML = items.map((a) => `
-        <div class="flex items-center justify-between bg-slate-50 px-3 py-1.5 rounded-lg">
-            <a href="${escapeHtml(a.file_url)}" target="_blank" class="text-teal-700 hover:underline truncate max-w-[75%]">
-                📎 ${escapeHtml(a.file_name)}
+    box.innerHTML = items.map((a) => {
+        const isLink = a.file_path === "__EXTERNAL_LINK__";
+        const icon = isLink ? "🔗" : "📎";
+        const safeUrl = (a.file_url || "").startsWith("http") ? escapeHtml(a.file_url) : "#";
+        return `
+        <div class="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg border border-slate-100">
+            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-teal-700 font-medium hover:underline truncate max-w-[78%]">
+                ${icon} ${escapeHtml(a.file_name)}
             </a>
-            ${isViewer ? "" : `<button onclick="deleteAttachment('${a.id}')" class="text-xs text-rose-600 hover:underline">Xóa</button>`}
-        </div>
-    `).join("");
+            ${isViewer ? "" : `<button onclick="deleteAttachment('${a.id}')" class="text-xs text-rose-600 hover:underline shrink-0">Xóa</button>`}
+        </div>`;
+    }).join("");
 }
 
 async function uploadAttachment(inputEl) {
@@ -411,7 +452,7 @@ function renderComments(items) {
                 <span class="font-semibold text-slate-800">${escapeHtml(c.profiles?.full_name || "Thành viên")}</span>
                 <span>${(c.created_at || "").slice(0, 16).replace("T", " ")}</span>
             </div>
-            <p class="text-slate-700">${escapeHtml(c.content)}</p>
+            <p class="text-slate-700">${linkifyText(c.content)}</p>
         </div>
     `).join("");
 }
