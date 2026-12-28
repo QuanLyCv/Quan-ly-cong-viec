@@ -4,6 +4,7 @@ const myRole = cfg.myRole || "member";
 const currentUserId = cfg.currentUserId || "";
 let allTasks = cfg.tasks || [];
 let currentTaskId = null;
+let currentTaskDetail = null;
 let calDate = new Date();
 let isDragging = false;
 let filterMine = false;
@@ -59,12 +60,17 @@ if (editProjForm) {
 // ==========================================
 function switchView(view) {
     ["kanban", "list", "calendar"].forEach((v) => {
-        document.getElementById(`view-${v}`).classList.toggle("hidden", v !== view);
+        const el = document.getElementById(`view-${v}`);
+        if (el) {
+            el.style.display = (v === view) ? "" : "none";
+        }
         const btn = document.getElementById(`btn-view-${v}`);
-        if (v === view) {
-            btn.className = "px-3 py-1.5 text-sm font-semibold rounded-lg bg-teal-700 text-white";
-        } else {
-            btn.className = "px-3 py-1.5 text-sm font-semibold rounded-lg text-slate-600 hover:bg-slate-50";
+        if (btn) {
+            if (v === view) {
+                btn.className = "px-3 py-1.5 text-sm font-semibold rounded-lg bg-teal-700 text-white";
+            } else {
+                btn.className = "px-3 py-1.5 text-sm font-semibold rounded-lg text-slate-600 hover:bg-slate-50";
+            }
         }
     });
     if (view === "calendar") renderCalendar();
@@ -107,7 +113,7 @@ function applyFilters() {
 }
 
 // ==========================================
-// 2. KÉO-THẢ KANBAN (SortableJS)
+// 2. KÉO-THẢ BẢNG THẺ (SortableJS)
 // ==========================================
 function initKanban() {
     if (myRole === "viewer") return;
@@ -217,16 +223,46 @@ function renderCalendar() {
 }
 
 // ==========================================
-// 4. TẠO TASK (TÍCH CHỌN NHIỀU NGƯỜI + LINK TRANG TÍNH)
+// 4. TẠO TASK (TÍCH CHỌN NHIỀU NGƯỜI + GIAO BỔ SUNG)
 // ==========================================
-function openCreateTaskModal() {
+function openCreateTaskModal(keepValues = false) {
+    if (!keepValues) {
+        document.getElementById("new-task-title").value = "";
+        document.getElementById("new-task-desc").value = "";
+        document.getElementById("new-task-link").value = "";
+        document.getElementById("new-task-link-name").value = "";
+        document.getElementById("new-task-priority").value = "medium";
+        document.getElementById("new-task-due").value = "";
+    }
     updateSelectedAssigneeCount();
     const m = document.getElementById("create-task-modal");
     m.classList.remove("hidden"); m.classList.add("flex");
 }
+
 function closeCreateTaskModal() {
     const m = document.getElementById("create-task-modal");
     m.classList.add("hidden"); m.classList.remove("flex");
+}
+
+function cloneTaskToOthers() {
+    if (!currentTaskDetail || !currentTaskDetail.task) return;
+    const t = currentTaskDetail.task;
+    const atts = currentTaskDetail.attachments || [];
+    const extLink = atts.find((a) => a.file_path === "__EXTERNAL_LINK__");
+
+    document.getElementById("new-task-title").value = t.title || "";
+    document.getElementById("new-task-desc").value = t.description || "";
+    document.getElementById("new-task-priority").value = t.priority || "medium";
+    document.getElementById("new-task-due").value = t.due_date ? t.due_date.slice(0, 10) : "";
+    document.getElementById("new-task-link").value = extLink ? (extLink.file_url || "") : "";
+    document.getElementById("new-task-link-name").value = extLink ? (extLink.file_name || "") : "";
+
+    document.querySelectorAll(".assignee-checkbox").forEach((cb) => { cb.checked = false; });
+    const selAll = document.getElementById("select-all-assignees");
+    if (selAll) selAll.checked = false;
+
+    closeTaskDetail();
+    openCreateTaskModal(true);
 }
 
 function filterAssigneeList() {
@@ -289,6 +325,7 @@ async function openTaskDetail(taskId) {
     const res = await fetch(`/api/tasks/${taskId}`);
     if (!res.ok) return;
     const data = await res.json();
+    currentTaskDetail = data;
     const t = data.task;
 
     document.getElementById("detail-title").value = t.title || "";
@@ -310,6 +347,7 @@ async function openTaskDetail(taskId) {
     document.getElementById("detail-assignee").disabled = isViewer || isAssignedByManager;
     document.getElementById("detail-status").disabled = isViewer;
     document.getElementById("btn-delete-task").classList.toggle("hidden", isViewer || isAssignedByManager);
+    document.getElementById("btn-duplicate-task").classList.toggle("hidden", !isAdmin);
     document.getElementById("subtask-add-box").classList.toggle("hidden", isViewer);
     document.getElementById("attachment-upload-btn").classList.toggle("hidden", isViewer);
     document.getElementById("link-add-btn").classList.toggle("hidden", isViewer);
