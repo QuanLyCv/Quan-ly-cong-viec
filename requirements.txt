@@ -1,3 +1,7 @@
 psycopg2-binary
 python-dotenv
 supabase
+fastapi
+uvicorn[standard]
+jinja2
+python-multipart

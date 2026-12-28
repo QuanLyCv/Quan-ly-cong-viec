@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>{% block title %}Quản Lý Công Việc{% endblock %}</title>
+
+    <!-- Cấu hình PWA cho Điện thoại -->
+    <link rel="manifest" href="/static/manifest.json">
+    <meta name="theme-color" content="#0f766e">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Quản Lý CV">
+    <link rel="apple-touch-icon" href="/static/icon.svg">
+    <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    {% block head %}{% endblock %}
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+    {% if profile %}
+    <!-- Thanh điều hướng trên cùng -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+                <a href="/dashboard" class="flex items-center gap-2 font-bold text-teal-700 text-lg shrink-0">
+                    <span class="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center text-sm">CV</span>
+                    <span class="hidden sm:inline">Quản Lý Công Việc</span>
+                </a>
+                {% block nav_extra %}{% endblock %}
+            </div>
+
+            <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+                <a href="/dashboard" class="text-sm font-medium text-slate-600 hover:text-teal-700 px-2 py-1 rounded-lg hover:bg-slate-100">
+                    Tổng quan
+                </a>
+
+                <button onclick="openProfileModal()" class="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-100 transition">
+                    {% if profile.avatar_url %}
+                    <img src="{{ profile.avatar_url }}" alt="Avatar" class="w-7 h-7 rounded-full object-cover border border-slate-200">
+                    {% else %}
+                    <div class="w-7 h-7 rounded-full bg-teal-100 text-teal-800 font-bold text-xs flex items-center justify-center">
+                        {{ (profile.full_name or profile.email or 'U')[0] | upper }}
+                    </div>
+                    {% endif %}
+                    <span class="hidden md:inline text-sm font-medium max-w-[130px] truncate">
+                        {{ profile.full_name or profile.email }}
+                    </span>
+                </button>
+
+                <a href="/logout" title="Đăng xuất" class="text-xs sm:text-sm text-rose-600 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg font-medium">
+                    Thoát
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <!-- Modal Sửa Hồ sơ & Đổi Avatar -->
+    <div id="profile-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl w-full max-w-md p-6 shadow-xl">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-bold">Hồ sơ cá nhân</h3>
+                <button onclick="closeProfileModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+            </div>
+            <form id="profile-form" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 mb-1">Email</label>
+                    <input type="text" value="{{ profile.email or '' }}" disabled class="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-sm text-slate-500">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 mb-1">Họ và tên</label>
+                    <input type="text" name="full_name" value="{{ profile.full_name or '' }}" required class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500 outline-none">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 mb-1">Đổi ảnh đại diện (tùy chọn)</label>
+                    <input type="file" name="avatar" accept="image/*" class="w-full text-sm text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100">
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeProfileModal()" class="px-4 py-2 text-sm rounded-lg border border-slate-300 hover:bg-slate-50">Hủy</button>
+                    <button type="submit" class="px-4 py-2 text-sm rounded-lg bg-teal-700 text-white font-medium hover:bg-teal-800">Lưu thay đổi</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Nội dung chính -->
+    <main class="flex-1">
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- Đăng ký Service Worker PWA & Xử lý Profile Modal -->
+    <script>
+        if ("serviceWorker" in navigator) {
+            navigator.serviceWorker.register("/sw.js").catch(() => {});
+        }
+
+        function openProfileModal() {
+            const m = document.getElementById("profile-modal");
+            if (m) { m.classList.remove("hidden"); m.classList.add("flex"); }
+        }
+        function closeProfileModal() {
+            const m = document.getElementById("profile-modal");
+            if (m) { m.classList.add("hidden"); m.classList.remove("flex"); }
+        }
+        const pf = document.getElementById("profile-form");
+        if (pf) {
+            pf.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const fd = new FormData(pf);
+                const res = await fetch("/api/profile", { method: "POST", body: fd });
+                if (res.ok) {
+                    location.reload();
+                } else {
+                    alert("Không thể cập nhật hồ sơ. Hãy kiểm tra bucket 'avatars' trên Supabase Storage!");
+                }
+            });
+        }
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

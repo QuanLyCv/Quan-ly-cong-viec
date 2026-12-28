@@ -1,0 +1,451 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }} - Quản Lý Công Việc{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+{% endblock %}
+
+{% block nav_extra %}
+<span class="text-slate-300">/</span>
+<select onchange="if(this.value) location.href='/projects/' + this.value" class="text-sm font-semibold text-slate-800 bg-slate-100 rounded-lg px-2 py-1 max-w-[150px] sm:max-w-[240px] truncate outline-none">
+    {% for ap in all_projects %}
+    <option value="{{ ap.id }}" {% if ap.id == project.id %}selected{% endif %}>{{ ap.name }}</option>
+    {% endfor %}
+</select>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-5 space-y-4">
+    <!-- Thanh tiêu đề Dự án & Mã tham gia / Phân quyền -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+            <div class="flex flex-wrap items-center gap-2">
+                <h1 class="text-xl font-bold text-slate-900">{{ project.name }}</h1>
+                <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full
+                    {% if my_role in ['owner', 'admin'] %}bg-purple-100 text-purple-800
+                    {% elif my_role == 'viewer' %}bg-slate-200 text-slate-700
+                    {% else %}bg-sky-100 text-sky-800{% endif %}">
+                    {% if my_role in ['owner', 'admin'] %}Quản lý{% elif my_role == 'viewer' %}Chỉ xem{% else %}Thành viên{% endif %}
+                </span>
+                <span class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium">
+                    ● Realtime
+                </span>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">{{ project.description or 'Không gian giao việc & báo cáo tiến độ' }}</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            {% if my_role in ['owner', 'admin'] and project.join_code %}
+            <button onclick="copyJoinCode()" title="Copy mã gửi cho GV/HS tự vào nhóm" class="px-3 py-2 text-xs sm:text-sm font-bold bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl transition">
+                🔑 Mã vào nhóm: <span id="header-join-code">{{ project.join_code }}</span> 📋
+            </button>
+            {% endif %}
+
+            <button onclick="openMembersModal()" class="px-3 py-2 text-sm font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition">
+                👥 Thành viên ({{ members | length }})
+            </button>
+
+            {% if my_role != 'viewer' %}
+            <button onclick="openCreateTaskModal()" class="px-4 py-2 text-sm font-semibold bg-teal-700 hover:bg-teal-800 text-white rounded-xl shadow-sm transition">
+                + {% if my_role in ['owner', 'admin'] %}Giao công việc{% else %}Thêm việc cá nhân{% endif %}
+            </button>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Bộ lọc nhanh & Chuyển chế độ xem -->
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex bg-white border border-slate-200 p-1 rounded-xl">
+                <button onclick="switchView('kanban')" id="btn-view-kanban" class="px-3 py-1.5 text-sm font-semibold rounded-lg bg-teal-700 text-white">Kanban</button>
+                <button onclick="switchView('list')" id="btn-view-list" class="px-3 py-1.5 text-sm font-semibold rounded-lg text-slate-600 hover:bg-slate-50">Danh sách</button>
+                <button onclick="switchView('calendar')" id="btn-view-calendar" class="px-3 py-1.5 text-sm font-semibold rounded-lg text-slate-600 hover:bg-slate-50">Lịch</button>
+            </div>
+
+            <button onclick="toggleQuickFilter('mine')" id="btn-filter-mine" class="px-3 py-2 text-xs sm:text-sm font-semibold bg-white border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-50">
+                👤 Việc của tôi
+            </button>
+            <button onclick="toggleQuickFilter('urgent')" id="btn-filter-urgent" class="px-3 py-2 text-xs sm:text-sm font-semibold bg-white border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-50">
+                🔥 Gấp & Cận hạn
+            </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="filter-search" oninput="applyFilters()" placeholder="Tìm việc / tên người..." class="px-3 py-1.5 text-sm bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-teal-500 w-44 sm:w-56">
+            <select id="filter-priority" onchange="applyFilters()" class="px-3 py-1.5 text-sm bg-white border border-slate-200 rounded-xl outline-none">
+                <option value="">Mọi ưu tiên</option>
+                <option value="urgent">Cấp tốc (Urgent)</option>
+                <option value="high">Cao (High)</option>
+                <option value="medium">Trung bình</option>
+                <option value="low">Thấp</option>
+            </select>
+        </div>
+    </div>
+
+    <!-- CHẾ ĐỘ 1: BẢNG KANBAN -->
+    <div id="view-kanban" class="flex gap-4 overflow-x-auto pb-4 lg:grid lg:grid-cols-4">
+        {% set columns = [
+            ('todo', 'Cần làm', 'bg-slate-200 text-slate-800'),
+            ('in_progress', 'Đang thực hiện', 'bg-blue-100 text-blue-800'),
+            ('review', 'Chờ duyệt (Đã nộp)', 'bg-amber-100 text-amber-800'),
+            ('done', 'Hoàn thành', 'bg-emerald-100 text-emerald-800')
+        ] %}
+        {% for col_key, col_label, badge_cls in columns %}
+        <div class="bg-slate-100/80 rounded-2xl p-3 min-w-[285px] lg:min-w-0 flex flex-col max-h-[75vh]">
+            <div class="flex items-center justify-between mb-3 px-1">
+                <span class="text-xs font-bold uppercase px-2.5 py-1 rounded-full {{ badge_cls }}">{{ col_label }}</span>
+                <span class="text-xs font-semibold text-slate-500 col-count" data-col="{{ col_key }}">
+                    {{ tasks | selectattr('status', 'equalto', col_key) | list | length }}
+                </span>
+            </div>
+
+            <div class="kanban-col space-y-2.5 flex-1 overflow-y-auto min-h-[120px]" data-status="{{ col_key }}">
+                {% for t in tasks if t.status == col_key %}
+                <div class="task-card bg-white p-3.5 rounded-xl border shadow-sm cursor-pointer hover:border-teal-400 transition
+                     {% if t.is_overdue %}border-rose-400 bg-rose-50/30{% elif t.priority == 'urgent' or t.is_due_soon %}border-amber-300{% else %}border-slate-200{% endif %}"
+                     data-task-id="{{ t.id }}"
+                     data-title="{{ (t.title ~ ' ' ~ (t.assignee.full_name if t.assignee else '')) | lower }}"
+                     data-priority="{{ t.priority }}"
+                     data-assignee-id="{{ t.assignee_id or '' }}"
+                     data-urgent="{{ '1' if (t.priority == 'urgent' or t.is_overdue or t.is_due_soon) else '0' }}"
+                     onclick="openTaskDetail('{{ t.id }}')">
+
+                    <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+                        <div class="flex items-center gap-1">
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase
+                                {% if t.priority == 'urgent' %}bg-rose-600 text-white
+                                {% elif t.priority == 'high' %}bg-amber-100 text-amber-800
+                                {% elif t.priority == 'medium' %}bg-sky-100 text-sky-700
+                                {% else %}bg-slate-100 text-slate-600{% endif %}">
+                                {% if t.priority == 'urgent' %}🔥 CẤP TỐC{% else %}{{ t.priority }}{% endif %}
+                            </span>
+                            {% if t.is_overdue %}
+                            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">⚠️ Quá hạn</span>
+                            {% elif t.is_due_soon %}
+                            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">⏰ Cận hạn</span>
+                            {% endif %}
+                        </div>
+                        {% if t.due_date %}
+                        <span class="text-[11px] font-medium {% if t.is_overdue %}text-rose-600 font-bold{% else %}text-slate-500{% endif %}">
+                            📅 {{ t.due_date[:10] }}
+                        </span>
+                        {% endif %}
+                    </div>
+
+                    <h4 class="font-semibold text-sm text-slate-900 leading-snug">{{ t.title }}</h4>
+
+                    <div class="flex items-center justify-between mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500">
+                        <span>
+                            {% if t.subtasks and t.subtasks | length > 0 %}
+                                ☑ {{ t.subtasks | selectattr('is_completed', 'equalto', true) | list | length }}/{{ t.subtasks | length }}
+                            {% endif %}
+                        </span>
+                        {% if t.assignee %}
+                        <span class="truncate max-w-[150px] text-teal-800 font-semibold">
+                            👤 {{ t.assignee.full_name or t.assignee.email }}
+                        </span>
+                        {% else %}
+                        <span class="text-slate-400">Việc chung</span>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- CHẾ ĐỘ 2: DANH SÁCH (LIST) -->
+    <div id="view-list" class="hidden bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+        <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <tr>
+                    <th class="px-4 py-3">Công việc</th>
+                    <th class="px-4 py-3">Trạng thái</th>
+                    <th class="px-4 py-3">Ưu tiên / Cảnh báo</th>
+                    <th class="px-4 py-3">Người thực hiện</th>
+                    <th class="px-4 py-3">Hạn chót</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                {% for t in tasks %}
+                <tr class="task-row hover:bg-slate-50 cursor-pointer"
+                    data-title="{{ (t.title ~ ' ' ~ (t.assignee.full_name if t.assignee else '')) | lower }}"
+                    data-priority="{{ t.priority }}"
+                    data-assignee-id="{{ t.assignee_id or '' }}"
+                    data-urgent="{{ '1' if (t.priority == 'urgent' or t.is_overdue or t.is_due_soon) else '0' }}"
+                    onclick="openTaskDetail('{{ t.id }}')">
+                    <td class="px-4 py-3 font-medium text-slate-900">{{ t.title }}</td>
+                    <td class="px-4 py-3">
+                        {% if t.status == 'todo' %}Cần làm{% elif t.status == 'in_progress' %}Đang làm{% elif t.status == 'review' %}Chờ duyệt{% else %}Hoàn thành{% endif %}
+                    </td>
+                    <td class="px-4 py-3 text-xs font-bold">
+                        {% if t.priority == 'urgent' %}<span class="text-rose-600">🔥 CẤP TỐC</span>{% else %}{{ t.priority | upper }}{% endif %}
+                        {% if t.is_overdue %} <span class="text-rose-600">(Quá hạn)</span>{% elif t.is_due_soon %} <span class="text-amber-600">(Cận hạn)</span>{% endif %}
+                    </td>
+                    <td class="px-4 py-3 text-slate-700 font-medium">{{ t.assignee.full_name if t.assignee else 'Việc chung' }}</td>
+                    <td class="px-4 py-3 text-slate-500">{{ t.due_date[:10] if t.due_date else '-' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- CHẾ ĐỘ 3: LỊCH (CALENDAR) -->
+    <div id="view-calendar" class="hidden bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div class="flex items-center justify-between mb-4">
+            <button onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-semibold">← Tháng trước</button>
+            <h3 id="calendar-title" class="font-bold text-lg text-slate-900"></h3>
+            <button onclick="changeCalendarMonth(1)" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-semibold">Tháng sau →</button>
+        </div>
+        <div class="grid grid-cols-7 gap-1 text-center text-xs font-bold text-slate-500 mb-2">
+            <div>CN</div><div>T2</div><div>T3</div><div>T4</div><div>T5</div><div>T6</div><div>T7</div>
+        </div>
+        <div id="calendar-grid" class="grid grid-cols-7 gap-1"></div>
+    </div>
+</div>
+
+<!-- MODAL GIAO CÔNG VIỆC MỚI (Hỗ trợ tích chọn nhiều GV / nhiều HS) -->
+<div id="create-task-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-lg p-6 shadow-xl max-h-[92vh] overflow-y-auto">
+        <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-bold">Giao công việc mới</h3>
+            <button onclick="closeCreateTaskModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+        </div>
+        <form id="create-task-form" class="space-y-4">
+            <div>
+                <label class="block text-sm font-medium mb-1">Tiêu đề công việc *</label>
+                <input type="text" id="new-task-title" required placeholder="VD: Nộp giáo án tuần 15 / Hoàn thành bài tập chương 2" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1">Hướng dẫn / Nội dung</label>
+                <textarea id="new-task-desc" rows="2" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"></textarea>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-sm font-medium mb-1">Mức độ / Cảnh báo</label>
+                    <select id="new-task-priority" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                        <option value="medium">Bình thường (Medium)</option>
+                        <option value="high">Ưu tiên cao (High)</option>
+                        <option value="urgent">🔥 CẤP TỐC (Urgent)</option>
+                        <option value="low">Thấp (Low)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">Hạn chót (Deadline)</label>
+                    <input type="date" id="new-task-due" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                </div>
+            </div>
+
+            <!-- Danh sách tích chọn nhiều người -->
+            <div class="border border-slate-200 rounded-xl p-3 bg-slate-50">
+                <div class="flex items-center justify-between gap-2 mb-2">
+                    <label class="text-sm font-bold text-slate-800">Giao cho (<span id="selected-assignee-count">0</span> người)</label>
+                    <label class="text-xs font-semibold text-teal-700 cursor-pointer flex items-center gap-1">
+                        <input type="checkbox" id="select-all-assignees" onchange="toggleAllAssignees(this.checked)" class="rounded">
+                        Chọn tất cả đang hiện
+                    </label>
+                </div>
+                <input type="text" id="assignee-search" oninput="filterAssigneeList()" placeholder="Tìm nhanh tên hoặc email..." class="w-full px-2.5 py-1.5 mb-2 bg-white border border-slate-300 rounded-lg text-xs outline-none">
+                <div id="assignee-checkbox-list" class="max-h-40 overflow-y-auto space-y-1 bg-white p-2 rounded-lg border border-slate-200">
+                    {% for m in members %}
+                    {% if m.profiles and m.role != 'viewer' %}
+                    <label class="assignee-item flex items-center gap-2 text-sm px-2 py-1 rounded hover:bg-slate-50 cursor-pointer" data-search="{{ (m.profiles.full_name or '') | lower }} {{ (m.profiles.email or '') | lower }}">
+                        <input type="checkbox" value="{{ m.profiles.id }}" class="assignee-checkbox rounded text-teal-700" onchange="updateSelectedAssigneeCount()" {% if my_role == 'member' and m.profiles.id == current_user_id %}checked{% endif %}>
+                        <span class="truncate flex-1">{{ m.profiles.full_name or m.profiles.email }}</span>
+                        <span class="text-[10px] text-slate-400">({% if m.role in ['owner', 'admin'] %}Quản lý{% else %}Thành viên{% endif %})</span>
+                    </label>
+                    {% endif %}
+                    {% endfor %}
+                </div>
+                <p class="text-[11px] text-slate-500 mt-1.5">
+                    💡 Tích chọn 10 người = Tự động tạo 10 thẻ việc riêng để từng người nộp báo cáo/tệp riêng biệt. Không tích ai = Tạo 1 việc chung.
+                </p>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-1">
+                <button type="button" onclick="closeCreateTaskModal()" class="px-4 py-2 text-sm rounded-xl border border-slate-300">Hủy</button>
+                <button type="submit" class="px-4 py-2 text-sm rounded-xl bg-teal-700 text-white font-semibold hover:bg-teal-800">Giao việc</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- MODAL CHI TIẾT CÔNG VIỆC -->
+<div id="task-detail-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-2 sm:p-4">
+    <div class="bg-white rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-5">
+        <div class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+            <input type="text" id="detail-title" class="text-lg sm:text-xl font-bold text-slate-900 w-full outline-none focus:bg-slate-50 rounded px-1">
+            <button onclick="closeTaskDetail()" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+        </div>
+
+        <div id="member-lock-notice" class="hidden text-xs bg-sky-50 border border-sky-200 text-sky-800 px-3 py-2 rounded-xl">
+            📌 Đây là việc do Quản lý giao: Bạn hãy cập nhật tiến độ sang <b>Đang làm / Chờ duyệt</b> và tải tệp minh chứng bên dưới (không thể sửa hạn chót hoặc xóa việc).
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+                <label class="block text-xs text-slate-500 mb-1">Trạng thái</label>
+                <select id="detail-status" onchange="saveTaskField('status', this.value)" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm">
+                    <option value="todo">Cần làm</option>
+                    <option value="in_progress">Đang làm</option>
+                    <option value="review">Chờ duyệt (Nộp xong)</option>
+                    <option value="done">Hoàn thành (Quản lý duyệt)</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs text-slate-500 mb-1">Mức độ</label>
+                <select id="detail-priority" onchange="saveTaskField('priority', this.value)" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm">
+                    <option value="low">Thấp</option>
+                    <option value="medium">Bình thường</option>
+                    <option value="high">Cao</option>
+                    <option value="urgent">🔥 CẤP TỐC</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs text-slate-500 mb-1">Hạn chót</label>
+                <input type="date" id="detail-due" onchange="saveTaskField('due_date', this.value)" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-500 mb-1">Người thực hiện</label>
+                <select id="detail-assignee" onchange="saveTaskField('assignee_id', this.value)" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm">
+                    <option value="">-- Việc chung --</option>
+                    {% for m in members %}
+                    {% if m.profiles %}
+                    <option value="{{ m.profiles.id }}">{{ m.profiles.full_name or m.profiles.email }}</option>
+                    {% endif %}
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+
+        <div>
+            <label class="block text-xs font-bold uppercase text-slate-500 mb-1">Nội dung / Yêu cầu</label>
+            <textarea id="detail-desc" rows="3" onblur="saveTaskField('description', this.value)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:bg-white outline-none"></textarea>
+        </div>
+
+        <!-- Công việc con -->
+        <div class="border-t border-slate-100 pt-4">
+            <h4 class="font-bold text-sm text-slate-800 mb-2">Các bước thực hiện (Subtasks)</h4>
+            <div id="subtasks-list" class="space-y-1.5 mb-2"></div>
+            <div id="subtask-add-box" class="flex gap-2">
+                <input type="text" id="new-subtask-input" placeholder="Thêm bước con..." class="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-sm">
+                <button onclick="addSubtask()" class="px-3 py-1.5 bg-slate-800 text-white rounded-lg text-sm font-medium">Thêm</button>
+            </div>
+        </div>
+
+        <!-- Đính kèm minh chứng -->
+        <div class="border-t border-slate-100 pt-4">
+            <div class="flex items-center justify-between mb-2">
+                <h4 class="font-bold text-sm text-slate-800">Tệp báo cáo / Minh chứng</h4>
+                <label id="attachment-upload-btn" class="cursor-pointer px-3 py-1 bg-teal-50 text-teal-700 hover:bg-teal-100 rounded-lg text-xs font-semibold">
+                    + Nộp tệp đính kèm
+                    <input type="file" id="attachment-input" onchange="uploadAttachment(this)" class="hidden">
+                </label>
+            </div>
+            <div id="attachments-list" class="space-y-1.5 text-sm"></div>
+        </div>
+
+        <!-- Bình luận -->
+        <div class="border-t border-slate-100 pt-4">
+            <h4 class="font-bold text-sm text-slate-800 mb-2">Trao đổi & Báo cáo</h4>
+            <div id="comments-list" class="space-y-2 max-h-48 overflow-y-auto mb-3"></div>
+            <div id="comment-add-box" class="flex gap-2">
+                <input type="text" id="new-comment-input" placeholder="Viết báo cáo hoặc trao đổi..." class="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                <button onclick="addComment()" class="px-4 py-2 bg-teal-700 text-white rounded-xl text-sm font-semibold">Gửi</button>
+            </div>
+        </div>
+
+        <!-- Nhật ký & Xóa -->
+        <div class="border-t border-slate-100 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <details class="text-xs text-slate-500">
+                <summary class="cursor-pointer font-semibold">Xem nhật ký hoạt động</summary>
+                <div id="logs-list" class="mt-2 space-y-1 max-h-32 overflow-y-auto"></div>
+            </details>
+            <button id="btn-delete-task" onclick="deleteCurrentTask()" class="px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 rounded-lg self-end">
+                🗑 Xóa công việc này
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL THÀNH VIÊN & QUẢN LÝ MÃ THAM GIA -->
+<div id="members-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-lg p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold">Thành viên nhóm ({{ members | length }})</h3>
+            <button onclick="closeMembersModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+        </div>
+
+        {% if my_role in ['owner', 'admin'] %}
+        <!-- Khu vực Mã tham gia cho 80 GV / 45 HS tự vào -->
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-amber-900 uppercase">Mã tham gia nhóm nhanh</span>
+                <span id="join-status-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded bg-white text-amber-800">
+                    {{ 'Đang mở' if project.join_enabled else 'Đã khóa' }}
+                </span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+                <span id="modal-join-code" class="text-xl font-black tracking-widest text-teal-900">{{ project.join_code or '------' }}</span>
+                <div class="flex gap-1.5">
+                    <button type="button" onclick="copyJoinCode()" class="px-2.5 py-1 text-xs bg-white border border-amber-300 rounded-lg font-semibold">Copy mã</button>
+                    <button type="button" onclick="regenerateJoinCode()" class="px-2.5 py-1 text-xs bg-white border border-amber-300 rounded-lg font-semibold">Đổi mã</button>
+                    <button type="button" onclick="toggleJoinEnabled({{ 'false' if project.join_enabled else 'true' }})" class="px-2.5 py-1 text-xs bg-amber-800 text-white rounded-lg font-semibold">
+                        {{ 'Khóa mã' if project.join_enabled else 'Mở mã' }}
+                    </button>
+                </div>
+            </div>
+            <p class="text-[11px] text-amber-800">Gửi mã này vào nhóm Zalo GV hoặc Lớp để mọi người tự nhập tham gia mà không cần mời từng email.</p>
+        </div>
+
+        <!-- Mời thủ công (hỗ trợ dán nhiều email cùng lúc + chọn vai trò) -->
+        <form id="invite-member-form" class="space-y-2">
+            <textarea id="invite-email" rows="2" required placeholder="Hoặc dán 1 hay nhiều email (cách nhau bởi dấu phẩy hoặc xuống dòng)..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"></textarea>
+            <div class="flex gap-2">
+                <select id="invite-role" class="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                    <option value="member">Thành viên thực hiện (GV / Học sinh)</option>
+                    <option value="admin">Quản lý (BGH / Tổ trưởng / GVCN)</option>
+                    <option value="viewer">Chỉ xem tiến độ (Giám sát / CMHS)</option>
+                </select>
+                <button type="submit" class="px-4 py-2 bg-teal-700 text-white rounded-xl text-sm font-semibold">Thêm</button>
+            </div>
+        </form>
+        {% endif %}
+
+        <div class="space-y-2 max-h-60 overflow-y-auto pt-2 border-t border-slate-100">
+            {% for m in members %}
+            <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50">
+                <div class="min-w-0">
+                    <p class="text-sm font-semibold truncate">{{ m.profiles.full_name if m.profiles else 'User' }}</p>
+                    <p class="text-xs text-slate-500 truncate">
+                        {{ m.profiles.email if m.profiles else '' }} •
+                        <b>{% if m.role in ['owner', 'admin'] %}Quản lý{% elif m.role == 'viewer' %}Chỉ xem{% else %}Thành viên{% endif %}</b>
+                    </p>
+                </div>
+                {% if my_role in ['owner', 'admin'] and m.role != 'owner' and m.user_id != current_user_id %}
+                <button onclick="removeMember('{{ m.user_id }}')" class="text-xs text-rose-600 hover:underline px-2">Xóa</button>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+window.PROJECT_CONFIG = {
+    projectId: {{ project.id | tojson }},
+    tasks: {{ tasks | tojson }},
+    myRole: {{ my_role | tojson }},
+    currentUserId: {{ current_user_id | tojson }},
+    joinCode: {{ (project.join_code or '') | tojson }},
+    supabaseUrl: {{ supabase_url | tojson }},
+    supabaseKey: {{ supabase_key | tojson }},
+    accessToken: {{ access_token | tojson }}
+};
+</script>
+<script src="/static/app.js"></script>
+{% endblock %}

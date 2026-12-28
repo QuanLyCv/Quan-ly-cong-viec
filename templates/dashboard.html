@@ -1,0 +1,272 @@
+{% extends "base.html" %}
+{% block title %}Tổng quan - Quản Lý Công Việc{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <!-- Tiêu đề & Nút Tham gia bằng mã / Tạo không gian mới -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-900">Xin chào, {{ profile.full_name or 'Bạn' }}!</h1>
+            <p class="text-sm text-slate-500">Ưu tiên xử lý các công việc quá hạn, cấp tốc và cận ngày hoàn thành</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openJoinModal()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-white border border-teal-700 text-teal-800 hover:bg-teal-50 text-sm font-semibold rounded-xl shadow-sm transition">
+                <span>🔑 Tham gia bằng mã</span>
+            </button>
+            <button onclick="openProjectModal()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-xl shadow-sm transition">
+                <span>+ Tạo Nhóm / Dự án</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- 4 Thẻ KPI -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-medium text-slate-500 uppercase">Tổng công việc</p>
+            <p class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">{{ kpi.total }}</p>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-medium text-blue-600 uppercase">Đang xử lý / Chờ duyệt</p>
+            <p class="text-2xl sm:text-3xl font-bold text-blue-700 mt-1">{{ kpi.in_progress }}</p>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-medium text-emerald-600 uppercase">Đã hoàn thành</p>
+            <p class="text-2xl sm:text-3xl font-bold text-emerald-700 mt-1">{{ kpi.done }}</p>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-rose-200 bg-rose-50/30 shadow-sm">
+            <p class="text-xs font-medium text-rose-600 uppercase">Quá hạn cần gấp</p>
+            <p class="text-2xl sm:text-3xl font-bold text-rose-600 mt-1">{{ kpi.overdue }}</p>
+        </div>
+    </div>
+
+    <!-- Việc cần chú ý & Cảnh báo cấp tốc -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="font-bold text-lg text-slate-900">Việc cần làm & Cảnh báo (Ưu tiên hạn chót)</h2>
+                <span class="text-xs text-slate-500">{{ my_day_tasks | length }} việc</span>
+            </div>
+
+            {% if my_day_tasks %}
+            <div class="divide-y divide-slate-100 max-h-[380px] overflow-y-auto pr-1">
+                {% for t in my_day_tasks %}
+                <a href="/projects/{{ t.project_id }}?task={{ t.id }}" class="py-3 flex items-center justify-between gap-3 hover:bg-slate-50 px-2 rounded-xl transition">
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            {% if t.is_overdue %}
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-600 text-white">⚠️ QUÁ HẠN</span>
+                            {% elif t.priority == 'urgent' %}
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-700">🔥 CẤP TỐC</span>
+                            {% elif t.is_due_soon %}
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                                ⏰ {% if t.days_left == 0 %}Hạn hôm nay{% else %}Còn {{ t.days_left }} ngày{% endif %}
+                            </span>
+                            {% endif %}
+                            <p class="font-semibold text-sm text-slate-900 truncate">{{ t.title }}</p>
+                        </div>
+                        <div class="flex items-center gap-2 mt-1 text-xs text-slate-500">
+                            {% if t.projects %}<span class="bg-slate-100 px-2 py-0.5 rounded font-medium">{{ t.projects.name }}</span>{% endif %}
+                            {% if t.due_date %}<span>Hạn: {{ t.due_date[:10] }}</span>{% endif %}
+                            <span>• {% if t.status == 'todo' %}Cần làm{% elif t.status == 'in_progress' %}Đang làm{% elif t.status == 'review' %}Chờ duyệt{% else %}Xong{% endif %}</span>
+                        </div>
+                    </div>
+                    <span class="shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full
+                        {% if t.priority == 'urgent' %}bg-rose-100 text-rose-700
+                        {% elif t.priority == 'high' %}bg-amber-100 text-amber-700
+                        {% elif t.priority == 'medium' %}bg-sky-100 text-sky-700
+                        {% else %}bg-slate-100 text-slate-600{% endif %}">
+                        {{ t.priority | upper }}
+                    </span>
+                </a>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="text-sm text-slate-400 py-8 text-center">Tuyệt vời! Bạn chưa có công việc gấp hay quá hạn nào.</p>
+            {% endif %}
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+            <h2 class="font-bold text-lg text-slate-900 mb-4">Thống kê trạng thái</h2>
+            <div class="flex-1 flex items-center justify-center min-h-[220px]">
+                <canvas id="statusChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Danh sách Không gian làm việc (BGH / Tổ / Lớp) -->
+    <div>
+        <h2 class="font-bold text-lg text-slate-900 mb-3">Không gian / Nhóm làm việc ({{ projects | length }})</h2>
+        {% if projects %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {% for p in projects %}
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:border-teal-400 transition flex flex-col justify-between">
+                <div>
+                    <div class="flex items-start justify-between gap-2">
+                        <a href="/projects/{{ p.id }}" class="font-bold text-lg text-slate-900 hover:text-teal-700 line-clamp-1">
+                            {{ p.name }}
+                        </a>
+                        {% if p.owner_id == profile.id %}
+                        <button onclick="deleteProject('{{ p.id }}')" title="Xóa nhóm" class="text-slate-300 hover:text-rose-600 text-sm px-1">
+                            🗑
+                        </button>
+                        {% endif %}
+                    </div>
+                    <p class="text-sm text-slate-500 mt-1 line-clamp-2 min-h-[40px]">{{ p.description or 'Chưa có mô tả' }}</p>
+                </div>
+
+                <div class="mt-4 pt-3 border-t border-slate-100">
+                    <div class="flex items-center justify-between text-xs text-slate-600 mb-1.5">
+                        <span>Tiến độ: {{ p.done_tasks }}/{{ p.total_tasks }} việc</span>
+                        <span class="font-bold text-teal-700">{{ p.progress }}%</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div class="h-full bg-teal-600 rounded-full" style="width: {{ p.progress }}%"></div>
+                    </div>
+                    <a href="/projects/{{ p.id }}" class="mt-4 block text-center py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold text-sm rounded-xl transition">
+                        Mở bảng công việc →
+                    </a>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-3">
+            <p class="text-slate-500">Bạn chưa tham gia Nhóm / Lớp nào.</p>
+            <div class="flex flex-wrap justify-center gap-2">
+                <button onclick="openJoinModal()" class="px-4 py-2 border border-teal-700 text-teal-800 rounded-xl text-sm font-semibold">
+                    🔑 Nhập mã tham gia
+                </button>
+                <button onclick="openProjectModal()" class="px-4 py-2 bg-teal-700 text-white rounded-xl text-sm font-semibold">
+                    + Tạo nhóm mới
+                </button>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Modal Tạo Nhóm / Dự án mới -->
+<div id="project-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-md p-6 shadow-xl">
+        <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-bold">Tạo Nhóm / Không gian mới</h3>
+            <button onclick="closeProjectModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+        </div>
+        <form id="create-project-form" class="space-y-4">
+            <div>
+                <label class="block text-sm font-medium text-slate-700 mb-1">Tên nhóm / dự án *</label>
+                <input type="text" id="proj-name" required placeholder="VD: Ban Giám Hiệu - Giáo viên / Lớp 12A1" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500">
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-slate-700 mb-1">Mô tả</label>
+                <textarea id="proj-desc" rows="3" placeholder="VD: Giao việc và báo cáo tiến độ năm học 2026-2027" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500"></textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button type="button" onclick="closeProjectModal()" class="px-4 py-2 text-sm rounded-xl border border-slate-300">Hủy</button>
+                <button type="submit" class="px-4 py-2 text-sm rounded-xl bg-teal-700 text-white font-semibold hover:bg-teal-800">Tạo nhóm</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal Tham gia bằng Mã (Dành cho 80 GV / 45 HS vào nhóm trong 5 giây) -->
+<div id="join-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-sm p-6 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+            <h3 class="text-lg font-bold">Tham gia nhóm bằng mã</h3>
+            <button onclick="closeJoinModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+        </div>
+        <p class="text-xs text-slate-500 mb-4">Nhập mã 6 ký tự do Hiệu trưởng, Tổ trưởng hoặc GVCN cung cấp.</p>
+        <form id="join-project-form" class="space-y-4">
+            <input type="text" id="join-code-input" required placeholder="VD: A7F92C" maxlength="10" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-center text-lg font-bold uppercase tracking-widest outline-none focus:ring-2 focus:ring-teal-500">
+            <div class="flex justify-end gap-2">
+                <button type="button" onclick="closeJoinModal()" class="px-4 py-2 text-sm rounded-xl border border-slate-300">Hủy</button>
+                <button type="submit" class="px-4 py-2 text-sm rounded-xl bg-teal-700 text-white font-semibold hover:bg-teal-800">Tham gia ngay</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const statusCounts = {{ status_counts | tojson }};
+const ctx = document.getElementById("statusChart");
+if (ctx) {
+    new Chart(ctx, {
+        type: "doughnut",
+        data: {
+            labels: ["Cần làm", "Đang làm", "Chờ duyệt", "Hoàn thành"],
+            datasets: [{
+                data: [statusCounts.todo, statusCounts.in_progress, statusCounts.review, statusCounts.done],
+                backgroundColor: ["#94a3b8", "#3b82f6", "#f59e0b", "#10b981"],
+                borderWidth: 0
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: { legend: { position: "bottom" } }
+        }
+    });
+}
+
+function openProjectModal() {
+    const m = document.getElementById("project-modal");
+    m.classList.remove("hidden"); m.classList.add("flex");
+}
+function closeProjectModal() {
+    const m = document.getElementById("project-modal");
+    m.classList.add("hidden"); m.classList.remove("flex");
+}
+function openJoinModal() {
+    const m = document.getElementById("join-modal");
+    m.classList.remove("hidden"); m.classList.add("flex");
+}
+function closeJoinModal() {
+    const m = document.getElementById("join-modal");
+    m.classList.add("hidden"); m.classList.remove("flex");
+}
+
+document.getElementById("create-project-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            name: document.getElementById("proj-name").value,
+            description: document.getElementById("proj-desc").value
+        })
+    });
+    const data = await res.json();
+    if (res.ok) location.href = "/projects/" + data.project.id;
+    else alert(data.error || "Lỗi tạo nhóm");
+});
+
+document.getElementById("join-project-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = document.getElementById("join-code-input").value.trim();
+    const res = await fetch("/api/projects/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+    });
+    const data = await res.json();
+    if (res.ok && data.data?.project_id) {
+        location.href = "/projects/" + data.data.project_id;
+    } else {
+        alert(data.error || "Mã tham gia không hợp lệ!");
+    }
+});
+
+async function deleteProject(id) {
+    if (!confirm("Xóa nhóm này sẽ xóa toàn bộ công việc bên trong. Bạn chắc chắn chứ?")) return;
+    const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
+    if (res.ok) location.reload();
+    else alert("Chỉ người tạo nhóm (Owner) mới có quyền xóa!");
+}
+</script>
+{% endblock %}
