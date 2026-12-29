@@ -6,18 +6,18 @@
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
             <h1 class="text-2xl font-bold text-slate-900">⚙ Quản trị Tài khoản & Phân quyền</h1>
-            <p class="text-sm text-slate-500">Tạo hàng loạt tài khoản (không cần Email), phong Admin, khóa hoặc cấp lại mật khẩu</p>
+            <p class="text-sm text-slate-500">Cấp tài khoản, bật/tắt quyền tạo nhóm cho GVCN/Tổ trưởng, phong Admin hoặc cấp lại mật khẩu</p>
         </div>
         <a href="/dashboard" class="px-4 py-2 bg-white border border-slate-300 rounded-xl text-sm font-semibold hover:bg-slate-50 self-start">
             ← Quay lại Tổng quan
         </a>
     </div>
 
-    <!-- KHU VỰC 1: TẠO HÀNG LOẠT TÀI KHOẢN TỪ EXCEL / DANH SÁCH -->
+    <!-- KHU VỰC 1: TẠO HÀNG LOẠT TÀI KHOẢN -->
     <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
         <h2 class="font-bold text-lg text-slate-900">1. Cấp tài khoản hàng loạt (Copy từ Excel dán vào)</h2>
         <p class="text-xs text-slate-500">
-            Mỗi dòng 1 người theo mẫu: <code class="bg-slate-100 px-1.5 py-0.5 rounded font-bold">ten_dang_nhap | Họ và tên | Mật khẩu</code> (có thể copy thẳng 2 hoặc 3 cột từ Excel dán vào đây; nếu bỏ trống cột mật khẩu sẽ tự dùng mật khẩu mặc định).
+            Mỗi dòng 1 người theo mẫu: <code class="bg-slate-100 px-1.5 py-0.5 rounded font-bold">ten_dang_nhap | Họ và tên | Mật khẩu</code> (có thể copy thẳng 2 hoặc 3 cột từ Excel dán vào đây; nếu bỏ trống mật khẩu sẽ dùng mật khẩu mặc định).
         </p>
 
         <form id="bulk-user-form" class="space-y-4">
@@ -47,6 +47,11 @@
                 </div>
             </div>
 
+            <label class="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+                <input type="checkbox" id="bulk-can-create-group" class="rounded text-teal-700">
+                <span>Cho phép những người này được tự <b>Tạo nhóm mới</b> (tích chọn nếu đang nhập danh sách Tổ trưởng / GVCN)</span>
+            </label>
+
             <div class="flex items-center gap-3">
                 <button type="submit" id="btn-bulk-submit" class="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-xl shadow-sm transition">
                     + Tạo hàng loạt tài khoản
@@ -70,6 +75,7 @@
                         <th class="px-3 py-3">Tên đăng nhập</th>
                         <th class="px-3 py-3">Họ và tên</th>
                         <th class="px-3 py-3">Quyền hệ thống</th>
+                        <th class="px-3 py-3">Quyền tạo nhóm</th>
                         <th class="px-3 py-3">Trạng thái</th>
                         <th class="px-3 py-3 text-right">Thao tác</th>
                     </tr>
@@ -86,6 +92,19 @@
                             <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-100 text-purple-800">🛡 Admin</span>
                             {% else %}
                             <span class="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">Người dùng</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-3 py-3">
+                            {% if u.is_root_admin or u.role == 'admin' %}
+                            <span class="text-xs font-semibold text-emerald-700">✓ Luôn được tạo</span>
+                            {% elif u.can_create_project %}
+                            <button onclick="toggleCreateGroup('{{ u.id }}', false)" title="Bấm để tắt quyền tạo nhóm" class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 hover:bg-emerald-200">
+                                📁 Được tạo nhóm (Tắt)
+                            </button>
+                            {% else %}
+                            <button onclick="toggleCreateGroup('{{ u.id }}', true)" title="Bấm để bật quyền tạo nhóm cho GVCN/Tổ trưởng" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 hover:bg-teal-100 hover:text-teal-800">
+                                + Cấp quyền tạo nhóm
+                            </button>
                             {% endif %}
                         </td>
                         <td class="px-3 py-3">
@@ -159,7 +178,8 @@ document.getElementById("bulk-user-form").addEventListener("submit", async (e) =
             lines: document.getElementById("bulk-lines").value,
             default_password: document.getElementById("bulk-default-pwd").value,
             project_id: document.getElementById("bulk-project-id").value,
-            project_role: document.getElementById("bulk-project-role").value
+            project_role: document.getElementById("bulk-project-role").value,
+            can_create_project: document.getElementById("bulk-can-create-group").checked
         })
     });
     const data = await res.json();
@@ -177,6 +197,16 @@ document.getElementById("bulk-user-form").addEventListener("submit", async (e) =
         alert(data.error || "Có lỗi khi tạo tài khoản!");
     }
 });
+
+async function toggleCreateGroup(uid, allow) {
+    const res = await fetch(`/api/admin/users/${uid}/create-project-perm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ can_create_project: allow })
+    });
+    if (res.ok) location.reload();
+    else alert("Không thể cập nhật quyền tạo nhóm!");
+}
 
 async function resetUserPwd(uid, username) {
     const pwd = prompt(`Nhập mật khẩu mới cho tài khoản "${username}" (tối thiểu 6 ký tự):`);

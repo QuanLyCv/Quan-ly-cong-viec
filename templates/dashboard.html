@@ -17,9 +17,11 @@
             <button onclick="openJoinModal()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-white border border-teal-700 text-teal-800 hover:bg-teal-50 text-sm font-semibold rounded-xl shadow-sm transition">
                 <span>🔑 Tham gia bằng mã</span>
             </button>
+            {% if can_create_group %}
             <button onclick="openProjectModal()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-xl shadow-sm transition">
                 <span>+ Tạo Nhóm / Dự án</span>
             </button>
+            {% endif %}
         </div>
     </div>
 
@@ -97,7 +99,7 @@
         </div>
     </div>
 
-    <!-- Danh sách Không gian làm việc (BGH / Tổ / Lớp) -->
+    <!-- Danh sách Không gian làm việc -->
     <div>
         <h2 class="font-bold text-lg text-slate-900 mb-3">Không gian / Nhóm làm việc ({{ projects | length }})</h2>
         {% if projects %}
@@ -140,15 +142,18 @@
                 <button onclick="openJoinModal()" class="px-4 py-2 border border-teal-700 text-teal-800 rounded-xl text-sm font-semibold">
                     🔑 Nhập mã tham gia
                 </button>
+                {% if can_create_group %}
                 <button onclick="openProjectModal()" class="px-4 py-2 bg-teal-700 text-white rounded-xl text-sm font-semibold">
                     + Tạo nhóm mới
                 </button>
+                {% endif %}
             </div>
         </div>
         {% endif %}
     </div>
 </div>
 
+{% if can_create_group %}
 <!-- Modal Tạo Nhóm / Dự án mới -->
 <div id="project-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl w-full max-w-md p-6 shadow-xl">
@@ -172,8 +177,9 @@
         </form>
     </div>
 </div>
+{% endif %}
 
-<!-- Modal Tham gia bằng Mã (Dành cho 80 GV / 45 HS vào nhóm trong 5 giây) -->
+<!-- Modal Tham gia bằng Mã -->
 <div id="join-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl w-full max-w-sm p-6 shadow-xl">
         <div class="flex items-center justify-between mb-3">
@@ -216,11 +222,11 @@ if (ctx) {
 
 function openProjectModal() {
     const m = document.getElementById("project-modal");
-    m.classList.remove("hidden"); m.classList.add("flex");
+    if (m) { m.classList.remove("hidden"); m.classList.add("flex"); }
 }
 function closeProjectModal() {
     const m = document.getElementById("project-modal");
-    m.classList.add("hidden"); m.classList.remove("flex");
+    if (m) { m.classList.add("hidden"); m.classList.remove("flex"); }
 }
 function openJoinModal() {
     const m = document.getElementById("join-modal");
@@ -231,20 +237,23 @@ function closeJoinModal() {
     m.classList.add("hidden"); m.classList.remove("flex");
 }
 
-document.getElementById("create-project-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            name: document.getElementById("proj-name").value,
-            description: document.getElementById("proj-desc").value
-        })
+const createProjForm = document.getElementById("create-project-form");
+if (createProjForm) {
+    createProjForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const res = await fetch("/api/projects", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                name: document.getElementById("proj-name").value,
+                description: document.getElementById("proj-desc").value
+            })
+        });
+        const data = await res.json();
+        if (res.ok) location.href = "/projects/" + data.project.id;
+        else alert(data.error || "Lỗi tạo nhóm");
     });
-    const data = await res.json();
-    if (res.ok) location.href = "/projects/" + data.project.id;
-    else alert(data.error || "Lỗi tạo nhóm");
-});
+}
 
 document.getElementById("join-project-form").addEventListener("submit", async (e) => {
     e.preventDefault();

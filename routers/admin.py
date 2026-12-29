@@ -61,6 +61,7 @@ async def admin_page(request: Request):
         p["username_display"] = format_display_username(p.get("email") or "")
         p["is_root_admin"] = bool(ADMIN_EMAIL and em == ADMIN_EMAIL)
         p["is_banned"] = str(p.get("id")) in banned_ids
+        p["can_create_project"] = bool(p.get("can_create_project")) or p.get("role") == "admin" or p["is_root_admin"]
 
     return templates.TemplateResponse(
         request=request,
@@ -90,6 +91,7 @@ async def bulk_create_users(request: Request, payload: dict = Body(...)):
     target_project_role = payload.get("project_role", "member")
     if target_project_role not in ("admin", "member", "viewer"):
         target_project_role = "member"
+    allow_create_group = bool(payload.get("can_create_project", False))
 
     adm = get_admin_client()
     created_count = 0
@@ -100,7 +102,6 @@ async def bulk_create_users(request: Request, payload: dict = Body(...)):
         if not line:
             continue
 
-        # Hỗ trợ tách cột bằng dấu | hoặc Tab (copy từ Excel) hoặc dấu phẩy
         parts = [p.strip() for p in re.split(r"\||\t|,", line)]
         username = parts[0] if len(parts) >= 1 else ""
         full_name = parts[1] if len(parts) >= 2 and parts[1] else username
@@ -123,6 +124,8 @@ async def bulk_create_users(request: Request, payload: dict = Body(...)):
             new_uid = res.user.id if res and res.user else None
             if new_uid:
                 created_count += 1
+                if allow_create_group:
+                    adm.table("profiles").update({"can_create_project": True}).eq("id", new_uid).execute()
                 if target_project_id:
                     adm.table("project_members").upsert(
                         {"project_id": target_project_id, "user_id": new_uid, "role": target_project_role},
@@ -152,6 +155,18 @@ async def admin_reset_password(request: Request, target_uid: str, payload: dict 
         return JSONResponse({"error": f"Không thể đổi mật khẩu: {str(e)}"}, status_code=400)
 
 
+@router.post("/api/admin/users/{target_uid}/create-project-perm")
+async def admin_toggle_create_project(request: Request, target_uid: str, payload: dict = Body(...)):
+    user, _, allowed = _check_admin(request)
+    if not user or not allowed:
+        return JSONResponse({"error": "Không có quyền Quản trị viên"}, status_code=403)
+
+    allow = bool(payload.get("can_create_project"))
+    adm = get_admin_client()
+    adm.table("profiles").update({"can_create_project": allow}).eq("id", target_uid).execute()
+    return JSONResponse({"ok": True})
+
+
 @router.post("/api/admin/users/{target_uid}/role")
 async def admin_toggle_role(request: Request, target_uid: str, payload: dict = Body(...)):
     user, _, allowed = _check_admin(request)
@@ -167,7 +182,10 @@ async def admin_toggle_role(request: Request, target_uid: str, payload: dict = B
     if prof.data and ADMIN_EMAIL and (prof.data.get("email") or "").lower() == ADMIN_EMAIL:
         return JSONResponse({"error": "Không thể thay đổi quyền của Admin gốc!"}, status_code=403)
 
-    adm.table("profiles").update({"role": new_role}).eq("id", target_uid).execute()
+    updates = {"role": new_role}
+    if new_role == "admin":
+        updates["can_create_project"] = True
+    adm.table("profiles").update(updates).eq("id", target_uid).execute()
     return JSONResponse({"ok": True})
 
 

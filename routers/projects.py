@@ -6,10 +6,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from supabase_client import (
     get_user_client,
+    get_admin_client,
     get_auth_context,
     is_system_admin,
     normalize_login_identifier,
     format_display_username,
+    ADMIN_EMAIL,
     SUPABASE_URL,
     SUPABASE_KEY,
 )
@@ -42,6 +44,21 @@ async def dashboard(request: Request):
     prof_res = client.table("profiles").select("*").eq("id", user.id).single().execute()
     profile = prof_res.data if prof_res.data else {"id": user.id, "full_name": user.email, "email": user.email}
     profile["display_login"] = format_display_username(profile.get("email") or user.email or "")
+
+    # Tự đồng bộ quyền Admin gốc trong DB để RLS luôn khớp
+    if ADMIN_EMAIL and (user.email or "").strip().lower() == ADMIN_EMAIL:
+        if profile.get("role") != "admin" or not profile.get("can_create_project"):
+            try:
+                get_admin_client().table("profiles").update(
+                    {"role": "admin", "can_create_project": True}
+                ).eq("id", user.id).execute()
+                profile["role"] = "admin"
+                profile["can_create_project"] = True
+            except Exception:
+                pass
+
+    admin_flag = is_system_admin(user, profile)
+    can_create_group = admin_flag or bool(profile.get("can_create_project"))
 
     proj_res = client.table("projects").select("*").order("created_at", desc=True).execute()
     projects_list = proj_res.data or []
@@ -114,7 +131,8 @@ async def dashboard(request: Request):
         name="dashboard.html",
         context={
             "profile": profile,
-            "is_admin": is_system_admin(user, profile),
+            "is_admin": admin_flag,
+            "can_create_group": can_create_group,
             "projects": projects_list,
             "kpi": kpi,
             "status_counts": status_counts,
@@ -142,8 +160,11 @@ async def create_project(request: Request, payload: dict = Body(...)):
             "owner_id": user.id,
         }).execute()
         return JSONResponse({"ok": True, "project": res.data[0]})
-    except Exception as e:
-        return JSONResponse({"error": f"Không thể tạo nhóm: {str(e)}"}, status_code=400)
+    except Exception:
+        return JSONResponse(
+            {"error": "Bạn chưa được cấp quyền Tạo nhóm mới! Vui lòng liên hệ Quản trị viên."},
+            status_code=403,
+        )
 
 
 @router.patch("/api/projects/{project_id}")
