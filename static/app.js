@@ -583,7 +583,7 @@ function renderLogs(items) {
 }
 
 // ==========================================
-// 6. THÀNH VIÊN & MÃ THAM GIA NHÓM
+// 6. THÀNH VIÊN (GỢI Ý TÌM THEO MÃ MÔN/LỚP & TÍCH CHỌN)
 // ==========================================
 function openMembersModal() {
     const m = document.getElementById("members-modal");
@@ -592,6 +592,29 @@ function openMembersModal() {
 function closeMembersModal() {
     const m = document.getElementById("members-modal");
     m.classList.add("hidden"); m.classList.remove("flex");
+}
+
+function filterMemberPicker() {
+    const inp = document.getElementById("member-picker-search");
+    if (!inp) return;
+    const q = inp.value.toLowerCase().trim();
+    document.querySelectorAll(".member-picker-item").forEach((el) => {
+        const text = el.dataset.search || "";
+        el.classList.toggle("hidden", q && !text.includes(q));
+    });
+}
+
+function toggleAllMemberPicker(checked) {
+    document.querySelectorAll(".member-picker-item:not(.hidden) .member-picker-checkbox").forEach((cb) => {
+        cb.checked = checked;
+    });
+    updateSelectedMemberCount();
+}
+
+function updateSelectedMemberCount() {
+    const count = document.querySelectorAll(".member-picker-checkbox:checked").length;
+    const span = document.getElementById("selected-member-count");
+    if (span) span.textContent = count;
 }
 
 function copyJoinCode() {
@@ -623,22 +646,20 @@ const inviteForm = document.getElementById("invite-member-form");
 if (inviteForm) {
     inviteForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const email = document.getElementById("invite-email").value.trim();
+        const userIds = Array.from(document.querySelectorAll(".member-picker-checkbox:checked")).map((cb) => cb.value);
+        if (!userIds.length) {
+            alert("Vui lòng tích chọn ít nhất 1 người ở danh sách trên!");
+            return;
+        }
         const role = document.getElementById("invite-role").value;
         const res = await fetch(`/api/projects/${projectId}/members`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email, role })
+            body: JSON.stringify({ user_ids: userIds, role })
         });
         const data = await res.json();
-        if (res.ok) {
-            if (data.not_found && data.not_found.length) {
-                alert(`Đã thêm ${data.added} người.\nCác tài khoản chưa tồn tại: ${data.not_found.join(", ")}`);
-            }
-            location.reload();
-        } else {
-            alert(data.error || "Không thể thêm thành viên");
-        }
+        if (res.ok) location.reload();
+        else alert(data.error || "Không thể thêm thành viên");
     });
 }
 

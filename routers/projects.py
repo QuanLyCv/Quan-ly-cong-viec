@@ -45,7 +45,6 @@ async def dashboard(request: Request):
     profile = prof_res.data if prof_res.data else {"id": user.id, "full_name": user.email, "email": user.email}
     profile["display_login"] = format_display_username(profile.get("email") or user.email or "")
 
-    # Tự đồng bộ quyền Admin gốc trong DB để RLS luôn khớp
     if ADMIN_EMAIL and (user.email or "").strip().lower() == ADMIN_EMAIL:
         if profile.get("role") != "admin" or not profile.get("can_create_project"):
             try:
@@ -276,6 +275,19 @@ async def project_detail(request: Request, project_id: str):
                 my_role = m.get("role", "member")
                 break
 
+    # Lấy danh sách tài khoản chưa tham gia nhóm này để gợi ý cho Quản lý tích chọn
+    available_users = []
+    if my_role in ("owner", "admin"):
+        existing_ids = {m.get("user_id") for m in members}
+        all_profs = client.table("profiles").select("id, full_name, email").order("email", desc=False).execute().data or []
+        for p in all_profs:
+            if p["id"] not in existing_ids:
+                available_users.append({
+                    "id": p["id"],
+                    "username": format_display_username(p.get("email") or ""),
+                    "full_name": p.get("full_name") or "",
+                })
+
     tasks_res = (
         client.table("tasks")
         .select("*, assignee:profiles!tasks_assignee_id_fkey(id, full_name, avatar_url, email), subtasks(id, title, is_completed)")
@@ -312,6 +324,7 @@ async def project_detail(request: Request, project_id: str):
             "project": project,
             "all_projects": all_projs_res.data or [],
             "members": members,
+            "available_users": available_users,
             "tasks": tasks_list,
             "my_role": my_role,
             "current_user_id": user.id,
@@ -328,22 +341,41 @@ async def invite_member(request: Request, project_id: str, payload: dict = Body(
     if not user:
         return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
 
-    raw_items = (payload.get("email") or "").strip()
     role = payload.get("role", "member")
     if role not in ("admin", "member", "viewer"):
         role = "member"
 
-    items = [e.strip() for e in re.split(r"[\s,;]+", raw_items) if e.strip()]
-    if not items:
-        return JSONResponse({"error": "Vui lòng nhập ít nhất 1 tên đăng nhập hoặc email"}, status_code=400)
-
     client = get_user_client(token)
     added = 0
-    not_found = []
 
+    # Cách 1: Thêm hàng loạt từ danh sách tích chọn (user_ids)
+    user_ids = payload.get("user_ids")
+    if isinstance(user_ids, list) and len(user_ids) > 0:
+        for uid in user_ids:
+            if not uid:
+                continue
+            try:
+                client.table("project_members").upsert(
+                    {"project_id": project_id, "user_id": uid, "role": role},
+                    on_conflict="project_id,user_id",
+                ).execute()
+                added += 1
+            except Exception as e:
+                return JSONResponse({"error": f"Chỉ Quản lý mới có quyền mời thành viên: {str(e)}"}, status_code=403)
+        return JSONResponse({"ok": True, "added": added, "not_found": []})
+
+    # Cách 2: Dự phòng nếu nhập tay (tách theo dấu phẩy, chấm phẩy hoặc xuống dòng)
+    raw_items = (payload.get("email") or "").strip()
+    items = [e.strip() for e in re.split(r"[,;\n\r]+", raw_items) if e.strip()]
+    if not items:
+        return JSONResponse({"error": "Vui lòng tích chọn ít nhất 1 người để thêm vào nhóm"}, status_code=400)
+
+    not_found = []
     for raw in items:
         em = normalize_login_identifier(raw)
-        found = client.table("profiles").select("id, full_name, email").ilike("email", em).execute()
+        found = client.table("profiles").select("id").ilike("email", em).execute()
+        if not found.data:
+            found = client.table("profiles").select("id").ilike("full_name", raw).execute()
         if not found.data:
             not_found.append(raw)
             continue

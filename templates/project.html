@@ -235,7 +235,7 @@
     </div>
 </div>
 
-<!-- MODAL GIAO CÔNG VIỆC MỚI (Có đính kèm File Biên bản PDF/Word + Link Trang tính) -->
+<!-- MODAL GIAO CÔNG VIỆC MỚI -->
 <div id="create-task-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl w-full max-w-lg p-6 shadow-xl max-h-[92vh] overflow-y-auto">
         <div class="flex items-center justify-between mb-4">
@@ -252,7 +252,6 @@
                 <textarea id="new-task-desc" rows="3" placeholder="Ghi tóm tắt cách thực hiện hoặc dặn dò..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"></textarea>
             </div>
 
-            <!-- Đính kèm file Biên bản PDF/Word & Link Trang tính -->
             <div class="bg-teal-50/60 border border-teal-200 rounded-xl p-3 space-y-2.5">
                 <div>
                     <label class="block text-xs font-bold text-teal-900 uppercase mb-1">📄 Đính kèm file Biên bản / Công văn (PDF, Word...)</label>
@@ -290,7 +289,7 @@
                         Chọn tất cả đang hiện
                     </label>
                 </div>
-                <input type="text" id="assignee-search" oninput="filterAssigneeList()" placeholder="Tìm nhanh tên hoặc email..." class="w-full px-2.5 py-1.5 mb-2 bg-white border border-slate-300 rounded-lg text-xs outline-none">
+                <input type="text" id="assignee-search" oninput="filterAssigneeList()" placeholder="Tìm nhanh tên hoặc mã (VD: toan)..." class="w-full px-2.5 py-1.5 mb-2 bg-white border border-slate-300 rounded-lg text-xs outline-none">
                 <div id="assignee-checkbox-list" class="max-h-36 overflow-y-auto space-y-1 bg-white p-2 rounded-lg border border-slate-200">
                     {% for m in members %}
                     {% if m.profiles and m.role != 'viewer' %}
@@ -438,7 +437,7 @@
     </div>
 </div>
 
-<!-- MODAL THÀNH VIÊN & QUẢN LÝ MÃ THAM GIA -->
+<!-- MODAL THÀNH VIÊN (Có Gợi ý tìm & Tích chọn theo mã môn/lớp/tên) -->
 <div id="members-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl w-full max-w-lg p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
         <div class="flex items-center justify-between">
@@ -466,20 +465,48 @@
             </div>
         </div>
 
-        <form id="invite-member-form" class="space-y-2">
-            <textarea id="invite-email" rows="2" required placeholder="Dán 1 hay nhiều Tên đăng nhập / Email (cách nhau bởi dấu phẩy hoặc xuống dòng)..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"></textarea>
+        <!-- Bảng gợi ý tìm & tích chọn thành viên theo mã (toan, 12a1...) hoặc họ tên -->
+        <form id="invite-member-form" class="border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-slate-800 uppercase">
+                    Thêm thành viên (<span id="selected-member-count">0</span> người)
+                </span>
+                <label class="text-xs font-semibold text-teal-700 cursor-pointer flex items-center gap-1">
+                    <input type="checkbox" id="select-all-member-picker" onchange="toggleAllMemberPicker(this.checked)" class="rounded">
+                    Chọn tất cả đang hiện
+                </label>
+            </div>
+
+            <input type="text" id="member-picker-search" oninput="filterMemberPicker()" placeholder="Gõ mã môn (VD: toan), mã lớp (12a1) hoặc họ tên..." class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-teal-500">
+
+            <div id="member-picker-list" class="max-h-40 overflow-y-auto space-y-1 bg-white p-2 rounded-lg border border-slate-200">
+                {% if available_users %}
+                    {% for u in available_users %}
+                    <label class="member-picker-item flex items-center gap-2 text-sm px-2 py-1.5 rounded hover:bg-slate-50 cursor-pointer" data-search="{{ (u.username ~ ' ' ~ u.full_name) | lower }}">
+                        <input type="checkbox" value="{{ u.id }}" class="member-picker-checkbox rounded text-teal-700" onchange="updateSelectedMemberCount()">
+                        <span class="font-bold text-teal-800 text-xs">{{ u.username }}</span>
+                        <span class="truncate flex-1 text-slate-700">— {{ u.full_name }}</span>
+                    </label>
+                    {% endfor %}
+                {% else %}
+                    <p class="text-xs text-slate-400 text-center py-2">Tất cả tài khoản trên hệ thống đều đã có mặt trong nhóm này.</p>
+                {% endif %}
+            </div>
+
             <div class="flex gap-2">
-                <select id="invite-role" class="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                <select id="invite-role" class="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm">
                     <option value="member">Thành viên thực hiện (GV / Học sinh)</option>
                     <option value="admin">Quản lý (BGH / Tổ trưởng / GVCN)</option>
                     <option value="viewer">Chỉ xem tiến độ (Giám sát / CMHS)</option>
                 </select>
-                <button type="submit" class="px-4 py-2 bg-teal-700 text-white rounded-xl text-sm font-semibold">Thêm</button>
+                <button type="submit" class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-sm font-semibold">
+                    + Thêm
+                </button>
             </div>
         </form>
         {% endif %}
 
-        <div class="space-y-2 max-h-60 overflow-y-auto pt-2 border-t border-slate-100">
+        <div class="space-y-2 max-h-56 overflow-y-auto pt-2 border-t border-slate-100">
             {% for m in members %}
             <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50">
                 <div class="min-w-0">
@@ -512,5 +539,5 @@ window.PROJECT_CONFIG = {
     accessToken: {{ access_token | tojson }}
 };
 </script>
-<script src="/static/app.js?v=6"></script>
+<script src="/static/app.js?v=7"></script>
 {% endblock %}
