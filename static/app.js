@@ -61,16 +61,12 @@ if (editProjForm) {
 function switchView(view) {
     ["kanban", "list", "calendar"].forEach((v) => {
         const el = document.getElementById(`view-${v}`);
-        if (el) {
-            el.style.display = (v === view) ? "" : "none";
-        }
+        if (el) el.style.display = (v === view) ? "" : "none";
         const btn = document.getElementById(`btn-view-${v}`);
         if (btn) {
-            if (v === view) {
-                btn.className = "px-3 py-1.5 text-sm font-semibold rounded-lg bg-teal-700 text-white";
-            } else {
-                btn.className = "px-3 py-1.5 text-sm font-semibold rounded-lg text-slate-600 hover:bg-slate-50";
-            }
+            btn.className = (v === view)
+                ? "px-3 py-1.5 text-sm font-semibold rounded-lg bg-teal-700 text-white"
+                : "px-3 py-1.5 text-sm font-semibold rounded-lg text-slate-600 hover:bg-slate-50";
         }
     });
     if (view === "calendar") renderCalendar();
@@ -223,9 +219,11 @@ function renderCalendar() {
 }
 
 // ==========================================
-// 4. TẠO TASK (TÍCH CHỌN NHIỀU NGƯỜI + GIAO BỔ SUNG)
+// 4. TẠO TASK (UPLOAD BIÊN BẢN PDF/WORD + TÍCH CHỌN + GIAO BỔ SUNG)
 // ==========================================
 function openCreateTaskModal(keepValues = false) {
+    const fileInp = document.getElementById("new-task-file");
+    if (fileInp) fileInp.value = "";
     if (!keepValues) {
         document.getElementById("new-task-title").value = "";
         document.getElementById("new-task-desc").value = "";
@@ -290,25 +288,55 @@ const createForm = document.getElementById("create-task-form");
 if (createForm) {
     createForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const checkedIds = Array.from(document.querySelectorAll(".assignee-checkbox:checked")).map((cb) => cb.value);
+        const btn = document.getElementById("btn-create-task-submit");
+        btn.disabled = true;
+        btn.textContent = "Đang xử lý...";
+
+        let uploadedFileMeta = null;
+        const fileInp = document.getElementById("new-task-file");
+        if (fileInp && fileInp.files.length > 0) {
+            btn.textContent = "Đang tải biên bản lên...";
+            const fd = new FormData();
+            fd.append("file", fileInp.files[0]);
+            const upRes = await fetch(`/api/projects/${projectId}/upload-file`, { method: "POST", body: fd });
+            const upData = await upRes.json().catch(() => ({}));
+            if (!upRes.ok) {
+                btn.disabled = false;
+                btn.textContent = "Lưu công việc";
+                alert(upData.error || "Không thể tải file biên bản lên!");
+                return;
+            }
+            uploadedFileMeta = upData.file;
+        }
+
+        const isAdmin = myRole === "owner" || myRole === "admin";
+        const checkedIds = isAdmin
+            ? Array.from(document.querySelectorAll(".assignee-checkbox:checked")).map((cb) => cb.value)
+            : [currentUserId];
+
         const payload = {
             title: document.getElementById("new-task-title").value,
             description: document.getElementById("new-task-desc").value,
             reference_url: document.getElementById("new-task-link").value,
             reference_name: document.getElementById("new-task-link-name").value,
+            reference_file: uploadedFileMeta,
             status: "todo",
             priority: document.getElementById("new-task-priority").value,
             due_date: document.getElementById("new-task-due").value || null,
             assignee_ids: checkedIds
         };
+
         const res = await fetch(`/api/projects/${projectId}/tasks`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload)
         });
         const data = await res.json();
+        btn.disabled = false;
+        btn.textContent = "Lưu công việc";
+
         if (res.ok) location.reload();
-        else alert(data.error || "Không thể giao công việc!");
+        else alert(data.error || "Không thể tạo công việc!");
     });
 }
 
@@ -338,15 +366,20 @@ async function openTaskDetail(taskId) {
     const isAdmin = myRole === "owner" || myRole === "admin";
     const isViewer = myRole === "viewer";
     const isAssignedByManager = !isAdmin && t.created_by !== currentUserId;
+    const lockDesc = isViewer || isAssignedByManager;
 
     document.getElementById("member-lock-notice").classList.toggle("hidden", !isAssignedByManager || isViewer);
-    document.getElementById("detail-title").disabled = isViewer || isAssignedByManager;
-    document.getElementById("detail-desc").disabled = isViewer || isAssignedByManager;
-    document.getElementById("detail-priority").disabled = isViewer || isAssignedByManager;
-    document.getElementById("detail-due").disabled = isViewer || isAssignedByManager;
-    document.getElementById("detail-assignee").disabled = isViewer || isAssignedByManager;
+    document.getElementById("detail-title").disabled = lockDesc;
+    document.getElementById("detail-desc").classList.toggle("hidden", lockDesc);
+    const readBox = document.getElementById("detail-desc-readable");
+    readBox.classList.toggle("hidden", !lockDesc);
+    readBox.innerHTML = t.description ? linkifyText(t.description) : "<span class='text-slate-400'>Không có mô tả</span>";
+
+    document.getElementById("detail-priority").disabled = lockDesc;
+    document.getElementById("detail-due").disabled = lockDesc;
+    document.getElementById("detail-assignee").disabled = !isAdmin;
     document.getElementById("detail-status").disabled = isViewer;
-    document.getElementById("btn-delete-task").classList.toggle("hidden", isViewer || isAssignedByManager);
+    document.getElementById("btn-delete-task").classList.toggle("hidden", lockDesc);
     document.getElementById("btn-duplicate-task").classList.toggle("hidden", !isAdmin);
     document.getElementById("subtask-add-box").classList.toggle("hidden", isViewer);
     document.getElementById("attachment-upload-btn").classList.toggle("hidden", isViewer);
@@ -474,19 +507,24 @@ async function addExternalLink() {
 function renderAttachments(items, isViewer) {
     const box = document.getElementById("attachments-list");
     if (!items.length) {
-        box.innerHTML = `<p class="text-xs text-slate-400">Chưa có liên kết hay tệp đính kèm nào</p>`;
+        box.innerHTML = `<p class="text-xs text-slate-400">Chưa có văn bản, liên kết hay tệp đính kèm nào</p>`;
         return;
     }
     box.innerHTML = items.map((a) => {
         const isLink = a.file_path === "__EXTERNAL_LINK__";
-        const icon = isLink ? "🔗" : "📎";
+        const icon = isLink ? "🔗" : "📄";
         const safeUrl = (a.file_url || "").startsWith("http") ? escapeHtml(a.file_url) : "#";
         return `
-        <div class="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg border border-slate-100">
-            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-teal-700 font-medium hover:underline truncate max-w-[78%]">
+        <div class="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
+            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-teal-800 font-semibold hover:underline truncate flex-1">
                 ${icon} ${escapeHtml(a.file_name)}
             </a>
-            ${isViewer ? "" : `<button onclick="deleteAttachment('${a.id}')" class="text-xs text-rose-600 hover:underline shrink-0">Xóa</button>`}
+            <div class="flex items-center gap-2 shrink-0">
+                <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold px-2.5 py-1 bg-white border border-teal-300 text-teal-800 rounded-md hover:bg-teal-50">
+                    👁 Xem / Tải
+                </a>
+                ${isViewer ? "" : `<button onclick="deleteAttachment('${a.id}')" class="text-xs text-rose-600 hover:underline">Xóa</button>`}
+            </div>
         </div>`;
     }).join("");
 }
@@ -595,7 +633,7 @@ if (inviteForm) {
         const data = await res.json();
         if (res.ok) {
             if (data.not_found && data.not_found.length) {
-                alert(`Đã thêm ${data.added} người.\nCác email chưa đăng ký tài khoản: ${data.not_found.join(", ")}`);
+                alert(`Đã thêm ${data.added} người.\nCác tài khoản chưa tồn tại: ${data.not_found.join(", ")}`);
             }
             location.reload();
         } else {

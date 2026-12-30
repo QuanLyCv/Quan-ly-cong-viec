@@ -1,7 +1,14 @@
 import os
+import json
 from dotenv import load_dotenv
 from fastapi import Request
 from supabase import create_client, Client, ClientOptions
+
+try:
+    from pywebpush import webpush, WebPushException
+except ImportError:
+    webpush = None
+    WebPushException = Exception
 
 load_dotenv()
 
@@ -9,6 +16,9 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
 SUPABASE_SECRET_KEY = (os.getenv("SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").strip().lower()
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "").strip()
+CRON_SECRET = os.getenv("CRON_SECRET", "nvh2026").strip()
 INTERNAL_EMAIL_DOMAIN = "nvh.local"
 
 if not SUPABASE_URL or not SUPABASE_KEY:
@@ -60,6 +70,45 @@ def is_system_admin(user, profile: dict | None = None) -> bool:
     if profile and profile.get("role") == "admin":
         return True
     return False
+
+
+def send_push_to_users(user_ids: list[str], title: str, body: str, url: str = "/dashboard"):
+    """Gửi Web Push Notification tới điện thoại/trình duyệt của danh sách user_ids."""
+    if not webpush or not VAPID_PRIVATE_KEY or not SUPABASE_SECRET_KEY:
+        return
+    clean_ids = list({uid for uid in user_ids if uid})
+    if not clean_ids:
+        return
+
+    try:
+        adm = get_admin_client()
+        subs = adm.table("push_subscriptions").select("*").in_("user_id", clean_ids).execute().data or []
+    except Exception:
+        return
+
+    payload = json.dumps({"title": title, "body": body, "url": url}, ensure_ascii=False)
+    claims = {"sub": f"mailto:{ADMIN_EMAIL or 'admin@nvh.local'}"}
+
+    for s in subs:
+        try:
+            webpush(
+                subscription_info={
+                    "endpoint": s["endpoint"],
+                    "keys": {"p256dh": s["p256dh"], "auth": s["auth"]},
+                },
+                data=payload,
+                vapid_private_key=VAPID_PRIVATE_KEY,
+                vapid_claims=claims,
+            )
+        except WebPushException as ex:
+            status_code = getattr(getattr(ex, "response", None), "status_code", None)
+            if status_code in (404, 410):
+                try:
+                    adm.table("push_subscriptions").delete().eq("endpoint", s["endpoint"]).execute()
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
 
 def get_auth_context(request: Request):

@@ -1,7 +1,15 @@
 import time
-from fastapi import APIRouter, Request, Body, UploadFile, File
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Request, Body, UploadFile, File, BackgroundTasks
 from fastapi.responses import JSONResponse
-from supabase_client import get_user_client, get_auth_context
+from supabase_client import (
+    get_user_client,
+    get_admin_client,
+    get_auth_context,
+    send_push_to_users,
+    VAPID_PUBLIC_KEY,
+    CRON_SECRET,
+)
 
 router = APIRouter()
 
@@ -29,8 +37,40 @@ def _normalize_url(raw_url: str) -> str:
     return u
 
 
+@router.post("/api/projects/{project_id}/upload-file")
+async def upload_shared_task_file(request: Request, project_id: str, file: UploadFile = File(...)):
+    """Upload file Biên bản / Công văn (PDF, Word) 1 lần để gắn cho nhiều người khi giao việc."""
+    user, token = get_auth_context(request)
+    if not user:
+        return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
+
+    client = get_user_client(token)
+    content = await file.read()
+    safe_name = file.filename.replace(" ", "_")
+    storage_path = f"{project_id}/shared/{int(time.time())}_{safe_name}"
+
+    try:
+        client.storage.from_("attachments").upload(
+            path=storage_path,
+            file=content,
+            file_options={"content-type": file.content_type or "application/octet-stream"},
+        )
+        file_url = client.storage.from_("attachments").get_public_url(storage_path)
+        return JSONResponse({
+            "ok": True,
+            "file": {
+                "file_name": file.filename,
+                "file_path": storage_path,
+                "file_url": file_url,
+                "file_size": len(content),
+            },
+        })
+    except Exception as e:
+        return JSONResponse({"error": f"Không thể tải tệp lên: {str(e)}"}, status_code=403)
+
+
 @router.post("/api/projects/{project_id}/tasks")
-async def create_task(request: Request, project_id: str, payload: dict = Body(...)):
+async def create_task(request: Request, project_id: str, background_tasks: BackgroundTasks, payload: dict = Body(...)):
     user, token = get_auth_context(request)
     if not user:
         return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
@@ -45,6 +85,7 @@ async def create_task(request: Request, project_id: str, payload: dict = Body(..
     priority = payload.get("priority", "medium")
     ref_url = _normalize_url(payload.get("reference_url") or "")
     ref_name = (payload.get("reference_name") or "").strip() or "Liên kết / Trang tính đính kèm"
+    ref_file = payload.get("reference_file")
 
     assignee_ids = payload.get("assignee_ids")
     if not isinstance(assignee_ids, list):
@@ -72,22 +113,45 @@ async def create_task(request: Request, project_id: str, payload: dict = Body(..
     try:
         res = client.table("tasks").insert(rows).execute()
         created = res.data or []
-        if ref_url and created:
-            link_rows = [
-                {
+        att_rows = []
+        for t in created:
+            if ref_url:
+                att_rows.append({
                     "task_id": t["id"],
                     "uploader_id": user.id,
                     "file_name": ref_name,
                     "file_path": "__EXTERNAL_LINK__",
                     "file_url": ref_url,
                     "file_size": 0,
-                }
-                for t in created
-            ]
-            client.table("attachments").insert(link_rows).execute()
+                })
+            if isinstance(ref_file, dict) and ref_file.get("file_url"):
+                att_rows.append({
+                    "task_id": t["id"],
+                    "uploader_id": user.id,
+                    "file_name": f"[Văn bản/Biên bản] {ref_file.get('file_name', 'Tài liệu')}",
+                    "file_path": ref_file.get("file_path", ""),
+                    "file_url": ref_file.get("file_url"),
+                    "file_size": ref_file.get("file_size", 0),
+                })
+        if att_rows:
+            client.table("attachments").insert(att_rows).execute()
 
         for t in created:
             _log_activity(client, project_id, t["id"], user.id, f"Đã giao công việc '{title}'")
+
+        # Gửi thông báo đẩy Web Push tới những người được giao (trừ chính mình)
+        notify_uids = [aid for aid in assignee_ids if aid and aid != user.id]
+        if notify_uids:
+            prefix = "🔥 CẤP TỐC: " if priority == "urgent" else "📋 Việc mới: "
+            due_txt = f"Hạn chót: {due_date}" if due_date else "Chưa đặt hạn"
+            background_tasks.add_task(
+                send_push_to_users,
+                notify_uids,
+                f"{prefix}{title}",
+                due_txt,
+                f"/projects/{project_id}",
+            )
+
         return JSONResponse({"ok": True, "count": len(created), "tasks": created})
     except Exception as e:
         return JSONResponse({"error": f"Không có quyền tạo công việc: {str(e)}"}, status_code=403)
@@ -142,13 +206,13 @@ async def get_task_detail(request: Request, task_id: str):
 
 
 @router.patch("/api/tasks/{task_id}")
-async def update_task(request: Request, task_id: str, payload: dict = Body(...)):
+async def update_task(request: Request, task_id: str, background_tasks: BackgroundTasks, payload: dict = Body(...)):
     user, token = get_auth_context(request)
     if not user:
         return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
 
     client = get_user_client(token)
-    old_res = client.table("tasks").select("project_id, status, title").eq("id", task_id).single().execute()
+    old_res = client.table("tasks").select("project_id, status, title, created_by, assignee_id").eq("id", task_id).single().execute()
     if not old_res.data:
         return JSONResponse({"error": "Không tìm thấy task"}, status_code=404)
 
@@ -163,14 +227,32 @@ async def update_task(request: Request, task_id: str, payload: dict = Body(...))
 
     try:
         res = client.table("tasks").update(updates).eq("id", task_id).execute()
-        if "status" in updates and updates["status"] != old_res.data["status"]:
+        new_status = updates.get("status")
+        if new_status and new_status != old_res.data["status"]:
             _log_activity(
                 client,
                 old_res.data["project_id"],
                 task_id,
                 user.id,
-                f"Đổi trạng thái từ '{old_res.data['status']}' sang '{updates['status']}'",
+                f"Đổi trạng thái từ '{old_res.data['status']}' sang '{new_status}'",
             )
+            # Báo cho người giao việc khi có người nộp bài Chờ duyệt
+            if new_status == "review" and old_res.data.get("created_by") and old_res.data["created_by"] != user.id:
+                background_tasks.add_task(
+                    send_push_to_users,
+                    [old_res.data["created_by"]],
+                    f"📥 Đã nộp báo cáo: {old_res.data['title']}",
+                    "Vào kiểm tra và duyệt Hoàn thành.",
+                    f"/projects/{old_res.data['project_id']}?task={task_id}",
+                )
+            elif new_status == "done" and old_res.data.get("assignee_id") and old_res.data["assignee_id"] != user.id:
+                background_tasks.add_task(
+                    send_push_to_users,
+                    [old_res.data["assignee_id"]],
+                    f"✅ Đã được duyệt Hoàn thành: {old_res.data['title']}",
+                    "Quản lý đã xác nhận hoàn thành công việc của bạn.",
+                    f"/projects/{old_res.data['project_id']}?task={task_id}",
+                )
         return JSONResponse({"ok": True, "task": res.data[0]})
     except Exception as e:
         msg = str(e)
@@ -352,10 +434,88 @@ async def delete_attachment(request: Request, attachment_id: str):
     client = get_user_client(token)
     found = client.table("attachments").select("file_path").eq("id", attachment_id).single().execute()
     if found.data:
-        if found.data.get("file_path") and found.data["file_path"] != "__EXTERNAL_LINK__":
+        fpath = found.data.get("file_path")
+        client.table("attachments").delete().eq("id", attachment_id).execute()
+        if fpath and fpath != "__EXTERNAL_LINK__":
             try:
-                client.storage.from_("attachments").remove([found.data["file_path"]])
+                others = client.table("attachments").select("id").eq("file_path", fpath).limit(1).execute().data
+                if not others:
+                    client.storage.from_("attachments").remove([fpath])
             except Exception:
                 pass
-        client.table("attachments").delete().eq("id", attachment_id).execute()
     return JSONResponse({"ok": True})
+
+
+# ==========================================
+# WEB PUSH NOTIFICATION & NHẮC HẠN TỰ ĐỘNG
+# ==========================================
+
+@router.get("/api/push/vapid-public-key")
+async def get_vapid_public_key():
+    return JSONResponse({"public_key": VAPID_PUBLIC_KEY})
+
+
+@router.post("/api/push/subscribe")
+async def save_push_subscription(request: Request, payload: dict = Body(...)):
+    user, token = get_auth_context(request)
+    if not user:
+        return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
+
+    endpoint = payload.get("endpoint")
+    keys = payload.get("keys") or {}
+    p256dh = keys.get("p256dh")
+    auth = keys.get("auth")
+    if not endpoint or not p256dh or not auth:
+        return JSONResponse({"error": "Thiếu thông tin Push Subscription"}, status_code=400)
+
+    client = get_user_client(token)
+    client.table("push_subscriptions").upsert(
+        {"user_id": user.id, "endpoint": endpoint, "p256dh": p256dh, "auth": auth},
+        on_conflict="endpoint",
+    ).execute()
+    return JSONResponse({"ok": True})
+
+
+@router.post("/api/push/test")
+async def test_push(request: Request):
+    user, _ = get_auth_context(request)
+    if not user:
+        return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
+    send_push_to_users(
+        [user.id],
+        "🔔 Thông báo đã hoạt động!",
+        "Từ nay khi có việc mới hoặc sắp hết hạn, điện thoại của bạn sẽ tự báo tại đây.",
+        "/dashboard",
+    )
+    return JSONResponse({"ok": True})
+
+
+@router.get("/api/cron/remind-deadlines")
+async def cron_remind_deadlines(secret: str = ""):
+    if secret != CRON_SECRET:
+        return JSONResponse({"error": "Sai mã bí mật"}, status_code=403)
+
+    adm = get_admin_client()
+    tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    tasks = (
+        adm.table("tasks")
+        .select("id, title, assignee_id, project_id, due_date, status")
+        .neq("status", "done")
+        .lte("due_date", f"{tomorrow}T23:59:59Z")
+        .execute()
+        .data
+        or []
+    )
+
+    by_user = {}
+    for t in tasks:
+        aid = t.get("assignee_id")
+        if aid:
+            by_user.setdefault(aid, []).append(t)
+
+    for uid, utasks in by_user.items():
+        first_title = utasks[0]["title"]
+        body = f"Bạn có {len(utasks)} việc quá hạn hoặc sắp tới hạn (VD: {first_title})."
+        send_push_to_users([uid], "⏰ Nhắc hạn công việc!", body, "/dashboard")
+
+    return JSONResponse({"ok": True, "notified_users": len(by_user), "matched_tasks": len(tasks)})

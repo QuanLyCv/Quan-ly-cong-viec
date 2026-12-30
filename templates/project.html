@@ -17,7 +17,7 @@
 
 {% block content %}
 <div class="max-w-7xl mx-auto px-4 py-5 space-y-4">
-    <!-- Thanh tiêu đề Dự án & Nút Đổi tên / Mã tham gia -->
+    <!-- Thanh tiêu đề Dự án -->
     <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
             <div class="flex flex-wrap items-center gap-2">
@@ -59,7 +59,7 @@
         </div>
     </div>
 
-    <!-- Bộ lọc nhanh & Chuyển chế độ xem -->
+    <!-- Bộ lọc & Chuyển chế độ xem -->
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2">
             <div class="inline-flex bg-white border border-slate-200 p-1 rounded-xl">
@@ -88,7 +88,7 @@
         </div>
     </div>
 
-    <!-- CHẾ ĐỘ 1: BẢNG THẺ KÉO-THẢ -->
+    <!-- CHẾ ĐỘ 1: BẢNG THẺ -->
     <div id="view-kanban" class="flex gap-4 overflow-x-auto pb-4 lg:grid lg:grid-cols-4">
         {% set columns = [
             ('todo', 'Cần làm', 'bg-slate-200 text-slate-800'),
@@ -161,7 +161,7 @@
         {% endfor %}
     </div>
 
-    <!-- CHẾ ĐỘ 2: DANH SÁCH (LIST) -->
+    <!-- CHẾ ĐỘ 2: DANH SÁCH -->
     <div id="view-list" style="display: none;" class="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
         <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
@@ -197,7 +197,7 @@
         </table>
     </div>
 
-    <!-- CHẾ ĐỘ 3: LỊCH (CALENDAR) -->
+    <!-- CHẾ ĐỘ 3: LỊCH -->
     <div id="view-calendar" style="display: none;" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
         <div class="flex items-center justify-between mb-4">
             <button onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-semibold">← Tháng trước</button>
@@ -235,27 +235,36 @@
     </div>
 </div>
 
-<!-- MODAL GIAO CÔNG VIỆC MỚI -->
+<!-- MODAL GIAO CÔNG VIỆC MỚI (Có đính kèm File Biên bản PDF/Word + Link Trang tính) -->
 <div id="create-task-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl w-full max-w-lg p-6 shadow-xl max-h-[92vh] overflow-y-auto">
         <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-bold">Giao công việc mới</h3>
+            <h3 class="text-lg font-bold">{% if my_role in ['owner', 'admin'] %}Giao công việc mới{% else %}Thêm việc cá nhân{% endif %}</h3>
             <button onclick="closeCreateTaskModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
         </div>
         <form id="create-task-form" class="space-y-3.5">
             <div>
                 <label class="block text-sm font-medium mb-1">Tiêu đề công việc *</label>
-                <input type="text" id="new-task-title" required placeholder="VD: Nhập điểm kiểm tra giữa kỳ vào Trang tính" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                <input type="text" id="new-task-title" required placeholder="VD: Trả hồ sơ Đầu cấp / Nhập điểm HK2" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
             </div>
             <div>
-                <label class="block text-sm font-medium mb-1">Hướng dẫn / Nội dung</label>
-                <textarea id="new-task-desc" rows="2" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"></textarea>
+                <label class="block text-sm font-medium mb-1">Hướng dẫn / Nội dung tóm tắt</label>
+                <textarea id="new-task-desc" rows="3" placeholder="Ghi tóm tắt cách thực hiện hoặc dặn dò..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"></textarea>
             </div>
-            <div class="bg-teal-50/60 border border-teal-200 rounded-xl p-3 space-y-2">
-                <label class="block text-xs font-bold text-teal-900 uppercase">🔗 Link đính kèm (Google Trang tính, Drive, Biểu mẫu... nếu có)</label>
-                <input type="text" id="new-task-link" placeholder="Dán đường link vào đây (https://docs.google.com/spreadsheets/...)" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm">
-                <input type="text" id="new-task-link-name" placeholder="Tên hiển thị của link (VD: Bảng tính nhập điểm HK2)" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs">
+
+            <!-- Đính kèm file Biên bản PDF/Word & Link Trang tính -->
+            <div class="bg-teal-50/60 border border-teal-200 rounded-xl p-3 space-y-2.5">
+                <div>
+                    <label class="block text-xs font-bold text-teal-900 uppercase mb-1">📄 Đính kèm file Biên bản / Công văn (PDF, Word...)</label>
+                    <input type="file" id="new-task-file" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-teal-700 file:text-white hover:file:bg-teal-800">
+                </div>
+                <div class="pt-2 border-t border-teal-200/70 space-y-1.5">
+                    <label class="block text-xs font-bold text-teal-900 uppercase">🔗 Hoặc gắn Link (Google Trang tính, Drive, Biểu mẫu...)</label>
+                    <input type="text" id="new-task-link" placeholder="Dán đường link (https://docs.google.com/spreadsheets/...)" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm">
+                    <input type="text" id="new-task-link-name" placeholder="Tên hiển thị của link (VD: Bảng tính nhập điểm)" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs">
+                </div>
             </div>
+
             <div class="grid grid-cols-2 gap-3">
                 <div>
                     <label class="block text-sm font-medium mb-1">Mức độ / Cảnh báo</label>
@@ -272,6 +281,7 @@
                 </div>
             </div>
 
+            {% if my_role in ['owner', 'admin'] %}
             <div class="border border-slate-200 rounded-xl p-3 bg-slate-50">
                 <div class="flex items-center justify-between gap-2 mb-2">
                     <label class="text-sm font-bold text-slate-800">Giao cho (<span id="selected-assignee-count">0</span> người)</label>
@@ -285,7 +295,7 @@
                     {% for m in members %}
                     {% if m.profiles and m.role != 'viewer' %}
                     <label class="assignee-item flex items-center gap-2 text-sm px-2 py-1 rounded hover:bg-slate-50 cursor-pointer" data-search="{{ (m.profiles.full_name or '') | lower }} {{ (m.profiles.email or '') | lower }}">
-                        <input type="checkbox" value="{{ m.profiles.id }}" class="assignee-checkbox rounded text-teal-700" onchange="updateSelectedAssigneeCount()" {% if my_role == 'member' and m.profiles.id == current_user_id %}checked{% endif %}>
+                        <input type="checkbox" value="{{ m.profiles.id }}" class="assignee-checkbox rounded text-teal-700" onchange="updateSelectedAssigneeCount()">
                         <span class="truncate flex-1">{{ m.profiles.full_name or m.profiles.email }}</span>
                         <span class="text-[10px] text-slate-400">({% if m.role in ['owner', 'admin'] %}Quản lý{% else %}Thành viên{% endif %})</span>
                     </label>
@@ -293,13 +303,18 @@
                     {% endfor %}
                 </div>
                 <p class="text-[11px] text-slate-500 mt-1.5">
-                    💡 Tích chọn nhiều người = Tạo thẻ việc riêng cho từng người. Không tích ai = Tạo 1 việc chung.
+                    💡 Tích nhiều người = Tự tạo thẻ riêng cho từng người & tự gửi thông báo về điện thoại của họ!
                 </p>
             </div>
+            {% else %}
+            <div class="text-xs text-slate-600 bg-slate-100 rounded-xl p-3">
+                👤 Công việc cá nhân này sẽ được tạo riêng cho bạn.
+            </div>
+            {% endif %}
 
             <div class="flex justify-end gap-2 pt-1">
                 <button type="button" onclick="closeCreateTaskModal()" class="px-4 py-2 text-sm rounded-xl border border-slate-300">Hủy</button>
-                <button type="submit" class="px-4 py-2 text-sm rounded-xl bg-teal-700 text-white font-semibold hover:bg-teal-800">Giao việc</button>
+                <button type="submit" id="btn-create-task-submit" class="px-4 py-2 text-sm rounded-xl bg-teal-700 text-white font-semibold hover:bg-teal-800">Lưu công việc</button>
             </div>
         </form>
     </div>
@@ -314,7 +329,7 @@
         </div>
 
         <div id="member-lock-notice" class="hidden text-xs bg-sky-50 border border-sky-200 text-sky-800 px-3 py-2 rounded-xl">
-            📌 Đây là việc do Quản lý giao: Bạn hãy cập nhật tiến độ sang <b>Đang làm / Chờ duyệt</b> và nộp tệp hoặc dán link báo cáo bên dưới.
+            📌 Đây là việc do Quản lý giao: Bạn hãy xem kỹ biên bản/hướng dẫn, cập nhật trạng thái sang <b>Đang làm / Chờ duyệt</b> và nộp tệp hoặc link báo cáo bên dưới.
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -355,19 +370,20 @@
 
         <div>
             <label class="block text-xs font-bold uppercase text-slate-500 mb-1">Nội dung / Yêu cầu</label>
-            <textarea id="detail-desc" rows="3" onblur="saveTaskField('description', this.value)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:bg-white outline-none"></textarea>
+            <textarea id="detail-desc" rows="6" onblur="saveTaskField('description', this.value)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:bg-white outline-none"></textarea>
+            <div id="detail-desc-readable" class="hidden w-full px-3.5 py-3 border border-slate-200 rounded-xl text-sm bg-slate-50 text-slate-800 whitespace-pre-line leading-relaxed"></div>
         </div>
 
-        <!-- Đính kèm Tệp & Link -->
+        <!-- Đính kèm Văn bản Biên bản, Link & Tệp nộp -->
         <div class="border-t border-slate-100 pt-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <h4 class="font-bold text-sm text-slate-800">Liên kết (Trang tính/Drive) & Tệp đính kèm</h4>
+                <h4 class="font-bold text-sm text-slate-800">📄 Văn bản Biên bản, Link Trang tính & Tệp đính kèm</h4>
                 <div class="flex items-center gap-2">
                     <button type="button" id="link-add-btn" onclick="toggleAddLinkBox()" class="px-3 py-1 bg-sky-50 text-sky-700 hover:bg-sky-100 rounded-lg text-xs font-semibold">
                         🔗 Gắn / Nộp Link
                     </button>
                     <label id="attachment-upload-btn" class="cursor-pointer px-3 py-1 bg-teal-50 text-teal-700 hover:bg-teal-100 rounded-lg text-xs font-semibold">
-                        + Nộp tệp từ máy
+                        + Tải tệp PDF/Word lên
                         <input type="file" id="attachment-input" onchange="uploadAttachment(this)" class="hidden">
                     </label>
                 </div>
@@ -386,7 +402,7 @@
 
         <!-- Công việc con -->
         <div class="border-t border-slate-100 pt-4">
-            <h4 class="font-bold text-sm text-slate-800 mb-2">Các bước thực hiện (Subtasks)</h4>
+            <h4 class="font-bold text-sm text-slate-800 mb-2">Các bước thực hiện (Checklist nhỏ — không bắt buộc)</h4>
             <div id="subtasks-list" class="space-y-1.5 mb-2"></div>
             <div id="subtask-add-box" class="flex gap-2">
                 <input type="text" id="new-subtask-input" placeholder="Thêm bước con..." class="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-sm">
@@ -396,7 +412,7 @@
 
         <!-- Bình luận -->
         <div class="border-t border-slate-100 pt-4">
-            <h4 class="font-bold text-sm text-slate-800 mb-2">Trao đổi & Báo cáo (có thể dán link vào đây)</h4>
+            <h4 class="font-bold text-sm text-slate-800 mb-2">Trao đổi & Báo cáo (nhắn tin riêng của công việc này)</h4>
             <div id="comments-list" class="space-y-2 max-h-48 overflow-y-auto mb-3"></div>
             <div id="comment-add-box" class="flex gap-2">
                 <input type="text" id="new-comment-input" placeholder="Viết báo cáo, trao đổi hoặc dán link..." class="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm">
@@ -448,11 +464,10 @@
                     </button>
                 </div>
             </div>
-            <p class="text-[11px] text-amber-800">Gửi mã này vào nhóm Zalo GV hoặc Lớp để mọi người tự nhập tham gia mà không cần mời từng email.</p>
         </div>
 
         <form id="invite-member-form" class="space-y-2">
-            <textarea id="invite-email" rows="2" required placeholder="Hoặc dán 1 hay nhiều email (cách nhau bởi dấu phẩy hoặc xuống dòng)..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"></textarea>
+            <textarea id="invite-email" rows="2" required placeholder="Dán 1 hay nhiều Tên đăng nhập / Email (cách nhau bởi dấu phẩy hoặc xuống dòng)..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"></textarea>
             <div class="flex gap-2">
                 <select id="invite-role" class="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm">
                     <option value="member">Thành viên thực hiện (GV / Học sinh)</option>
@@ -497,5 +512,5 @@ window.PROJECT_CONFIG = {
     accessToken: {{ access_token | tojson }}
 };
 </script>
-<script src="/static/app.js?v=4"></script>
+<script src="/static/app.js?v=6"></script>
 {% endblock %}
