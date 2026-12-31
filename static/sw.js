@@ -10,24 +10,29 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(fetch(e.request));
 });
 
-// Nhận thông báo đẩy từ Server ngay cả khi đã đóng App
 self.addEventListener("push", (event) => {
-    let data = { title: "Quản Lý Công Việc", body: "Bạn có thông báo mới", url: "/dashboard" };
+    let data = { title: "Quản Lý Công Việc", body: "Bạn có công việc mới", url: "/dashboard", badge: 1 };
     try {
         if (event.data) data = event.data.json();
     } catch (e) {}
 
-    event.waitUntil(
+    const tasks = [
         self.registration.showNotification(data.title || "Quản Lý Công Việc", {
             body: data.body || "",
             icon: "/static/icon.svg",
             badge: "/static/icon.svg",
             data: { url: data.url || "/dashboard" }
         })
-    );
+    ];
+
+    // Hiện số màu đỏ ngoài biểu tượng App (hỗ trợ chuẩn trên iPhone PWA & trình duyệt hỗ trợ Badging)
+    if (self.navigator && self.navigator.setAppBadge) {
+        tasks.push(self.navigator.setAppBadge(Number(data.badge || 1)).catch(() => {}));
+    }
+
+    event.waitUntil(Promise.all(tasks));
 });
 
-// Bấm vào thông báo thì mở thẳng trang công việc đó
 self.addEventListener("notificationclick", (event) => {
     event.notification.close();
     const targetUrl = (event.notification.data && event.notification.data.url) || "/dashboard";

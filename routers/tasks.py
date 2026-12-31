@@ -148,6 +148,7 @@ async def create_task(request: Request, project_id: str, background_tasks: Backg
                 f"{prefix}{title}",
                 due_txt,
                 f"/projects/{project_id}",
+                1,
             )
 
         return JSONResponse({"ok": True, "count": len(created), "tasks": created})
@@ -241,6 +242,7 @@ async def update_task(request: Request, task_id: str, background_tasks: Backgrou
                     f"📥 Đã nộp báo cáo: {old_res.data['title']}",
                     "Vào kiểm tra và duyệt Hoàn thành.",
                     f"/projects/{old_res.data['project_id']}?task={task_id}",
+                    1,
                 )
             elif new_status == "done" and old_res.data.get("assignee_id") and old_res.data["assignee_id"] != user.id:
                 background_tasks.add_task(
@@ -249,6 +251,7 @@ async def update_task(request: Request, task_id: str, background_tasks: Backgrou
                     f"✅ Đã được duyệt Hoàn thành: {old_res.data['title']}",
                     "Quản lý đã xác nhận hoàn thành công việc của bạn.",
                     f"/projects/{old_res.data['project_id']}?task={task_id}",
+                    1,
                 )
         return JSONResponse({"ok": True, "task": res.data[0]})
     except Exception as e:
@@ -444,6 +447,26 @@ async def delete_attachment(request: Request, attachment_id: str):
     return JSONResponse({"ok": True})
 
 
+@router.get("/api/my-badge-count")
+async def get_my_badge_count(request: Request):
+    """Đếm số việc mới (status='todo') được giao cho người dùng để hiện số đỏ giống Zalo."""
+    user, token = get_auth_context(request)
+    if not user:
+        return JSONResponse({"count": 0})
+    try:
+        client = get_user_client(token)
+        res = (
+            client.table("tasks")
+            .select("id")
+            .eq("assignee_id", user.id)
+            .eq("status", "todo")
+            .execute()
+        )
+        return JSONResponse({"count": len(res.data or [])})
+    except Exception:
+        return JSONResponse({"count": 0})
+
+
 @router.get("/api/push/vapid-public-key")
 async def get_vapid_public_key():
     return JSONResponse({"public_key": VAPID_PUBLIC_KEY})
@@ -475,13 +498,16 @@ async def test_push(request: Request):
     user, _ = get_auth_context(request)
     if not user:
         return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
-    send_push_to_users(
+    sent, err = send_push_to_users(
         [user.id],
         "🔔 Thông báo đã hoạt động!",
         "Từ nay khi có việc mới hoặc sắp hết hạn, điện thoại của bạn sẽ tự báo tại đây.",
         "/dashboard",
+        1,
     )
-    return JSONResponse({"ok": True})
+    if sent == 0:
+        return JSONResponse({"ok": False, "error": err or "Không gửi được thông báo"}, status_code=400)
+    return JSONResponse({"ok": True, "sent": sent})
 
 
 @router.get("/api/cron/remind-deadlines")
@@ -510,6 +536,6 @@ async def cron_remind_deadlines(secret: str = ""):
     for uid, utasks in by_user.items():
         first_title = utasks[0]["title"]
         body = f"Bạn có {len(utasks)} việc quá hạn hoặc sắp tới hạn (VD: {first_title})."
-        send_push_to_users([uid], "⏰ Nhắc hạn công việc!", body, "/dashboard")
+        send_push_to_users([uid], "⏰ Nhắc hạn công việc!", body, "/dashboard", len(utasks))
 
     return JSONResponse({"ok": True, "notified_users": len(by_user), "matched_tasks": len(tasks)})

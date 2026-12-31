@@ -34,8 +34,9 @@
                     🔔 Bật báo việc
                 </button>
 
-                <a href="/dashboard" class="text-xs sm:text-sm font-medium text-slate-600 hover:text-teal-700 px-2 py-1 rounded-lg hover:bg-slate-100">
-                    Tổng quan
+                <a href="/dashboard" class="relative inline-flex items-center gap-1 text-xs sm:text-sm font-medium text-slate-600 hover:text-teal-700 px-2 py-1 rounded-lg hover:bg-slate-100">
+                    <span>Tổng quan</span>
+                    <span id="nav-badge" class="hidden bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">0</span>
                 </a>
 
                 {% if is_admin %}
@@ -95,7 +96,7 @@
                 <button type="button" onclick="enableWebPush(true)" class="w-full py-2 text-sm font-semibold bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-lg">
                     Bật / Thử gửi thông báo ngay
                 </button>
-                <p class="text-[11px] text-slate-500 mt-1">Trên iPhone: Bấm Chia sẻ -> Thêm vào MH chính, rồi mở từ icon ngoài màn hình để nhận thông báo.</p>
+                <p class="text-[11px] text-slate-500 mt-1">Trên iPhone: Bấm Chia sẻ -> Thêm vào MH chính, rồi mở App từ icon ngoài màn hình mới nhận thông báo & hiện số đỏ được.</p>
             </div>
 
             <div class="border-t border-slate-100 pt-4">
@@ -125,7 +126,26 @@
             return Uint8Array.from([...rawData].map((c) => c.charCodeAt(0)));
         }
 
+        async function refreshRedBadge() {
+            const badgeEl = document.getElementById("nav-badge");
+            if (!badgeEl) return;
+            try {
+                const res = await fetch("/api/my-badge-count");
+                if (!res.ok) return;
+                const { count } = await res.json();
+                if (count > 0) {
+                    badgeEl.textContent = count;
+                    badgeEl.classList.remove("hidden");
+                    if (navigator.setAppBadge) navigator.setAppBadge(count).catch(() => {});
+                } else {
+                    badgeEl.classList.add("hidden");
+                    if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+                }
+            } catch (e) {}
+        }
+
         async function syncExistingPush() {
+            refreshRedBadge();
             if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
             const btn = document.getElementById("btn-enable-push");
             if (Notification.permission === "granted") {
@@ -175,8 +195,13 @@
             if (btn) btn.classList.add("hidden");
 
             if (showAlert) {
-                await fetch("/api/push/test", { method: "POST" });
-                alert("Đã bật thông báo thành công! Hãy kiểm tra thông báo thử vừa gửi về máy bạn.");
+                const testRes = await fetch("/api/push/test", { method: "POST" });
+                const testData = await testRes.json().catch(() => ({}));
+                if (testRes.ok) {
+                    alert(`Đã gửi thông báo thử tới ${testData.sent} thiết bị! Hãy kiểm tra trên màn hình.`);
+                } else {
+                    alert("Lỗi gửi thông báo: " + (testData.error || "Không xác định"));
+                }
             }
         }
 

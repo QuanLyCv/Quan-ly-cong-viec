@@ -72,22 +72,31 @@ def is_system_admin(user, profile: dict | None = None) -> bool:
     return False
 
 
-def send_push_to_users(user_ids: list[str], title: str, body: str, url: str = "/dashboard"):
-    """Gửi Web Push Notification tới điện thoại/trình duyệt của danh sách user_ids."""
-    if not webpush or not VAPID_PRIVATE_KEY or not SUPABASE_SECRET_KEY:
-        return
+def send_push_to_users(user_ids: list[str], title: str, body: str, url: str = "/dashboard", badge: int = 1):
+    if not webpush:
+        return 0, "Server chưa cài thư viện pywebpush (hãy kiểm tra lại file requirements.txt trên GitHub)!"
+    if not VAPID_PRIVATE_KEY:
+        return 0, "Thiếu VAPID_PRIVATE_KEY trên Render!"
+    if not SUPABASE_SECRET_KEY:
+        return 0, "Thiếu SUPABASE_SECRET_KEY trên Render!"
+
     clean_ids = list({uid for uid in user_ids if uid})
     if not clean_ids:
-        return
+        return 0, "Không có người nhận"
 
     try:
         adm = get_admin_client()
         subs = adm.table("push_subscriptions").select("*").in_("user_id", clean_ids).execute().data or []
-    except Exception:
-        return
+    except Exception as e:
+        return 0, f"Lỗi đọc bảng push_subscriptions: {str(e)}"
 
-    payload = json.dumps({"title": title, "body": body, "url": url}, ensure_ascii=False)
+    if not subs:
+        return 0, "Thiết bị chưa đăng ký nhận thông báo!"
+
+    payload = json.dumps({"title": title, "body": body, "url": url, "badge": badge}, ensure_ascii=False)
     claims = {"sub": f"mailto:{ADMIN_EMAIL or 'admin@nvh.local'}"}
+    sent_count = 0
+    last_err = ""
 
     for s in subs:
         try:
@@ -100,15 +109,19 @@ def send_push_to_users(user_ids: list[str], title: str, body: str, url: str = "/
                 vapid_private_key=VAPID_PRIVATE_KEY,
                 vapid_claims=claims,
             )
+            sent_count += 1
         except WebPushException as ex:
             status_code = getattr(getattr(ex, "response", None), "status_code", None)
+            last_err = str(ex)
             if status_code in (404, 410):
                 try:
                     adm.table("push_subscriptions").delete().eq("endpoint", s["endpoint"]).execute()
                 except Exception:
                     pass
-        except Exception:
-            pass
+        except Exception as ex:
+            last_err = str(ex)
+
+    return sent_count, last_err
 
 
 def get_auth_context(request: Request):
