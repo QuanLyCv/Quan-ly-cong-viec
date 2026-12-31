@@ -510,10 +510,12 @@ function renderAttachments(items, isViewer) {
         box.innerHTML = `<p class="text-xs text-slate-400">Chưa có văn bản, liên kết hay tệp đính kèm nào</p>`;
         return;
     }
+    const isAdmin = myRole === "owner" || myRole === "admin";
     box.innerHTML = items.map((a) => {
         const isLink = a.file_path === "__EXTERNAL_LINK__";
         const icon = isLink ? "🔗" : "📄";
         const safeUrl = (a.file_url || "").startsWith("http") ? escapeHtml(a.file_url) : "#";
+        const canDelete = !isViewer && (isAdmin || a.uploader_id === currentUserId);
         return `
         <div class="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
             <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-teal-800 font-semibold hover:underline truncate flex-1">
@@ -523,7 +525,7 @@ function renderAttachments(items, isViewer) {
                 <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold px-2.5 py-1 bg-white border border-teal-300 text-teal-800 rounded-md hover:bg-teal-50">
                     👁 Xem / Tải
                 </a>
-                ${isViewer ? "" : `<button onclick="deleteAttachment('${a.id}')" class="text-xs text-rose-600 hover:underline">Xóa</button>`}
+                ${canDelete ? `<button onclick="deleteAttachment('${a.id}')" class="text-xs text-rose-600 hover:underline">Xóa</button>` : ""}
             </div>
         </div>`;
     }).join("");
@@ -540,8 +542,12 @@ async function uploadAttachment(inputEl) {
 }
 
 async function deleteAttachment(id) {
-    await fetch(`/api/attachments/${id}`, { method: "DELETE" });
-    openTaskDetail(currentTaskId);
+    const res = await fetch(`/api/attachments/${id}`, { method: "DELETE" });
+    if (res.ok) openTaskDetail(currentTaskId);
+    else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || "Bạn chỉ được xóa tệp hoặc link do chính mình tải lên!");
+    }
 }
 
 // --- Comments & Logs ---
