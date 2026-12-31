@@ -39,7 +39,6 @@ def _normalize_url(raw_url: str) -> str:
 
 @router.post("/api/projects/{project_id}/upload-file")
 async def upload_shared_task_file(request: Request, project_id: str, file: UploadFile = File(...)):
-    """Upload file Biên bản / Công văn (PDF, Word) 1 lần để gắn cho nhiều người khi giao việc."""
     user, token = get_auth_context(request)
     if not user:
         return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
@@ -139,7 +138,6 @@ async def create_task(request: Request, project_id: str, background_tasks: Backg
         for t in created:
             _log_activity(client, project_id, t["id"], user.id, f"Đã giao công việc '{title}'")
 
-        # Gửi thông báo đẩy Web Push tới những người được giao (trừ chính mình)
         notify_uids = [aid for aid in assignee_ids if aid and aid != user.id]
         if notify_uids:
             prefix = "🔥 CẤP TỐC: " if priority == "urgent" else "📋 Việc mới: "
@@ -236,7 +234,6 @@ async def update_task(request: Request, task_id: str, background_tasks: Backgrou
                 user.id,
                 f"Đổi trạng thái từ '{old_res.data['status']}' sang '{new_status}'",
             )
-            # Báo cho người giao việc khi có người nộp bài Chờ duyệt
             if new_status == "review" and old_res.data.get("created_by") and old_res.data["created_by"] != user.id:
                 background_tasks.add_task(
                     send_push_to_users,
@@ -432,23 +429,20 @@ async def delete_attachment(request: Request, attachment_id: str):
         return JSONResponse({"error": "Chưa đăng nhập"}, status_code=401)
 
     client = get_user_client(token)
-    found = client.table("attachments").select("file_path").eq("id", attachment_id).single().execute()
-    if found.data:
-        fpath = found.data.get("file_path")
-        client.table("attachments").delete().eq("id", attachment_id).execute()
-        if fpath and fpath != "__EXTERNAL_LINK__":
-            try:
-                others = client.table("attachments").select("id").eq("file_path", fpath).limit(1).execute().data
-                if not others:
-                    client.storage.from_("attachments").remove([fpath])
-            except Exception:
-                pass
+    res = client.table("attachments").delete().eq("id", attachment_id).execute()
+    if not res.data:
+        return JSONResponse({"error": "Bạn chỉ được xóa tệp hoặc link do chính mình tải lên!"}, status_code=403)
+
+    fpath = res.data[0].get("file_path")
+    if fpath and fpath != "__EXTERNAL_LINK__":
+        try:
+            others = client.table("attachments").select("id").eq("file_path", fpath).limit(1).execute().data
+            if not others:
+                client.storage.from_("attachments").remove([fpath])
+        except Exception:
+            pass
     return JSONResponse({"ok": True})
 
-
-# ==========================================
-# WEB PUSH NOTIFICATION & NHẮC HẠN TỰ ĐỘNG
-# ==========================================
 
 @router.get("/api/push/vapid-public-key")
 async def get_vapid_public_key():
